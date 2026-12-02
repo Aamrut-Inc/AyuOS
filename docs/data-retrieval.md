@@ -9,7 +9,7 @@ How AyuOS pulls health data in: hospital records (Epic FHIR), wearables (Oura, W
 A person's health data is scattered across systems with different shapes, scales and auth models:
 
 - **Hospital records** live in EHRs (Epic) behind SMART-on-FHIR OAuth, as FHIR resources. Low frequency, high semantic complexity (coded values, units, reference ranges).
-- **Wearables** live in vendor clouds (Oura, Whoop) behind their own OAuth. High frequency, mostly a number + timestamp + unit, and each vendor defines "the same" metric differently.
+- **Wearables** live in vendor clouds (Oura, Whoop, Dexcom CGM) behind their own OAuth. High frequency, mostly a number + timestamp + unit, and each vendor defines "the same" metric differently.
 - **Apple Health** arrives as an `export.zip` the user uploads.
 - **Lab report PDFs** are uploaded and read on-device.
 
@@ -56,9 +56,26 @@ The code keeps a strict **extract → transform → load** boundary:
   - `timeseries.readings` (partitioned by month; key = user, metric, ts, provider): every numeric value, with `context` qualifying it (heart-rate sample source, sleep type, workout sport, stress summary, ...). Names the old wearables backend used are unchanged, so history is continuous (steps, energy, heart_rate, heart_rate_variability_sdnn/rmssd, oxygen_saturation, ...). Added: scores and contributors (sleep_score, readiness_score, activity_score, `*_contributor_*`, recovery_score, strain, resilience_level), sleep sessions (sleep_*_duration, sleep_efficiency, sleep_respiratory_rate, sleep_performance, sleep_need_*, ...), sleep_stage (5-min hypnogram: 1 deep, 2 light, 3 REM, 4 awake) and sleep_movement, MET (1-min) and activity_class (5-min), workout_* and session_*, ring_battery_level, optimal bedtime. Durations are in seconds, energy in kcal (Whoop kJ converted).
   - Single local user, id `AYUOS_USER_ID`.
 
+### 3b-2. Dexcom CGM
+
+Same machinery as Oura/Whoop (connect, Keychain credentials, encrypted rotating tokens under the row lock, per-type resume points, 3-day overlap, 30-min schedule plus wake catch-up). Adapter: `extract/wearables/dexcom.ts`, API v3 (developer.dexcom.com, read 2026-12-02).
+
+- **Region:** each region has its own host (US `api.dexcom.com`, outside US `api.dexcom.eu`, Japan `api.dexcom.jp`, sandbox `sandbox-api.dexcom.com`), picked on `/setup/wearables` (Keychain `dexcom-region`, `.env` `DEXCOM_REGION` fallback). A login belongs to its region; changing region means reconnecting. The network guard allows all four hosts.
+- **OAuth:** `/v3/oauth2/login`, scope `offline_access` (the only one; grants everything), redirect URI `http://localhost:8000/api/v1/oauth/dexcom/callback`, which must be registered in Dexcom's app management. Access tokens last 2 h; refresh tokens are single-use (rotated) and valid up to a year.
+- **Fetched:** `egvs`, `events`, `calibrations`, `alerts` (windowed), `devices` (snapshot). Windows are at most 29 days (Dexcom answers 400 above 30). Before fetching, `/dataRange` says where each kind's data starts, so a first sync asks only for months that have data, and a kind with no data is not requested.
+- **Timestamps:** Dexcom writes UTC without a `Z` (`2026-10-16T22:15:03`); `dexcomUtc()` reads them as UTC, never local time. `systemTime` is used (device UTC, may drift slightly).
+- **Readings:** `cgm_glucose` (mg/dL, context = trend arrow), `cgm_glucose_trend_rate` (mg/dL/min), `blood_glucose` (fingersticks: context `fingerstick_calibration` or `fingerstick_logged`), `carbs_intake` (g), `insulin_dose` (units, context fastActing/longActing). Deleted events are skipped. Glucose is always stored in mg/dL (mmol/L × 18.0156).
+- **Documents:** events, calibrations, alerts, devices in `wearables.records`; EGVs are readings only (dense, like Oura heart rate).
+- **Why `cgm_glucose` and not `glucose`:** a CGM measures interstitial fluid, which lags blood by ~5-15 min and differs from lab/fingerstick values. Separate names (and `comparable_group` in the agent catalog) stop those being compared or merged.
+- **Delay:** mobile-app data reaches the API 1 h after upload in the US and 3 h elsewhere; the 3-day overlap catches it.
+- **Limits:** Limited Access apps can authorize 5 users; more needs Dexcom's approval (partnership / data licensing). Out-of-range sensor values (below 40 / above 400 mg/dL) come with no value and are not stored.
+
 ### 3c. Apple Health
 
 `export.zip` dropped on the home page → `extract/apple-health/parse-vitals.ts` → `timeseries.readings` (source `apple_health`).
+
+- Vitals (heart rate, SpO2, respiratory rate, weight, height) from `export_cda.xml`.
+- Glucose from `export.xml` (`HKQuantityTypeIdentifierBloodGlucose`), read as a stream because the file can be gigabytes. Values written by CGM apps (Dexcom, Libre, Stelo, Lingo, Guardian, Eversense, xDrip, Juggluco…, matched on the app name) become `cgm_glucose`, others `blood_glucose`; `context` holds the app name; Apple's `mmol<180.155…>/L` is converted to mg/dL. This is the route for **FreeStyle Libre**, which has no public API: the Libre app writes to Apple Health, the user exports and uploads.
 
 ### 3d. Lab report PDFs
 
@@ -105,6 +122,7 @@ Migrations: `load/migrations/*.sql`, idempotent, applied by `bun run migrate` an
 
 - Hospital records are a manual, one-time pull per login (no background refresh) by design.
 - Wearable app credentials are shared with each teammate, who pastes them into the app (team-only for now); a hosted token broker is the path for outside users. Oura/Whoop developer apps are capped (~10 users) until approved.
-- Only Oura and Whoop are implemented directly; others (Garmin, Fitbit, …) need their own fetchers and developer registrations.
+- Oura, Whoop and Dexcom are implemented directly; others (Garmin, Fitbit, …) need their own fetchers and developer registrations.
+- FreeStyle Libre has no public API: only via Apple Health uploads. Dexcom data is 1-3 h behind real time (Dexcom's API delay), and a Dexcom user who also uploads Apple Health may have the same CGM values under both `dexcom` and `apple_health`.
 - Apple Health is upload-only (automatic sync would need an iPhone app).
 - macOS only.

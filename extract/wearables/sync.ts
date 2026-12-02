@@ -9,6 +9,7 @@ import { OURA_TYPES } from "./oura";
 import { PROVIDERS, type WearableProvider } from "./providers";
 import { readingCollector, type DataTypeSpec, type WearableReading } from "./readings";
 import { WHOOP_TYPES } from "./whoop";
+import { DEXCOM_TYPES } from "./dexcom";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const FULL_HISTORY_DAYS = 3650;
@@ -25,7 +26,8 @@ const BATCH_SIZE = 500;
 const RESUME_FROM_PROVIDER = new Set(["oura:heartrate"]);
 
 export function providerTypes(provider: WearableProvider): DataTypeSpec[] {
-  return provider === "oura" ? OURA_TYPES : WHOOP_TYPES;
+  if (provider === "oura") return OURA_TYPES;
+  return provider === "whoop" ? WHOOP_TYPES : DEXCOM_TYPES;
 }
 
 export function syncWindowStart(lastSyncedAt: Date | null, now: Date): Date {

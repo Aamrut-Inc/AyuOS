@@ -1,4 +1,5 @@
 import type { WearableConnection } from "../load/wearable-connections";
+import { DEXCOM_REGIONS, type DexcomRegion, type WearableProvider } from "../extract/wearables/providers";
 import type { SyncRunSummary } from "../load/sync-runs";
 import { DISK_CRITICAL_BYTES, DISK_WARN_BYTES } from "../shared/disk";
 
@@ -206,7 +207,7 @@ interface LoginPageMeta {
   hospitalsCard?: string;
   checklist?: { wearable: boolean; hospital: boolean; labs: boolean };
   // Whether each wearable's client ID/secret has been entered on this Mac.
-  wearablesConfigured?: Record<"oura" | "whoop", boolean>;
+  wearablesConfigured?: Record<WearableProvider, boolean>;
   // Extra source cards (e.g. lab PDF upload) and their client-side script.
   extraCards?: string;
   extraScript?: string;
@@ -219,6 +220,7 @@ const PROVIDER_STALE_MS = 6 * 60 * 60 * 1000;
 const JOB_LABELS: Record<string, string> = {
   "wearables-oura": "Oura",
   "wearables-whoop": "Whoop",
+  "wearables-dexcom": "Dexcom",
   "apple-health-upload": "Apple Health upload",
   "lab-pdf-upload": "Lab PDF upload"
 };
@@ -253,8 +255,8 @@ export function setupGuide(checklist: Checklist | undefined): string {
     {
       done: checklist.wearable,
       title: "Connect your wearable",
-      text: "Log into your Oura or Whoop account. Your full history downloads, then new data arrives every 30 minutes.",
-      action: `<a class="btn" href="/connect/oura">Connect Oura</a> <a class="btn secondary" href="/connect/whoop">Connect Whoop</a>`
+      text: "Log into your Oura, Whoop or Dexcom account. Your full history downloads, then new data arrives every 30 minutes.",
+      action: `<a class="btn" href="/connect/oura">Connect Oura</a> <a class="btn secondary" href="/connect/whoop">Connect Whoop</a> <a class="btn secondary" href="/connect/dexcom">Connect Dexcom</a>`
     },
     {
       done: checklist.hospital,
@@ -361,7 +363,7 @@ export function loginPage(connections: WearableConnection[], ehrConnected: boole
   void ehrConnected;
   const byProvider = new Map(connections.map((c) => [c.provider as string, c]));
 
-  function wearableCard(provider: "oura" | "whoop", name: string, icon: string): string {
+  function wearableCard(provider: WearableProvider, name: string, icon: string): string {
     const connection = byProvider.get(provider);
     const lastReading = meta.lastReadingByProvider.get(provider) ?? null;
     let pill = statusPill("off", "Not connected");
@@ -427,6 +429,7 @@ export function loginPage(connections: WearableConnection[], ehrConnected: boole
     <div class="grid">
       ${wearableCard("oura", "Oura", "💍")}
       ${wearableCard("whoop", "Whoop", "⌚")}
+      ${wearableCard("dexcom", "Dexcom CGM", "🩸")}
       ${meta.hospitalsCard ?? ""}
       ${meta.extraCards ?? ""}
       ${appleCard}
@@ -440,21 +443,32 @@ export function loginPage(connections: WearableConnection[], ehrConnected: boole
 
 // Where a teammate pastes the Oura/Whoop app credentials the AyuOS team gave
 // them. Saved to this Mac's Keychain; blank fields keep what's saved.
-export function wearableSetupPage(configured: Record<"oura" | "whoop", boolean>, then: string | null, error: string | null = null): string {
-  const section = (provider: "oura" | "whoop", name: string) => `
+export function wearableSetupPage(
+  configured: Record<WearableProvider, boolean>,
+  then: string | null,
+  error: string | null = null,
+  dexcomRegion: DexcomRegion = "us"
+): string {
+  const regionPicker = `
+      <label style="display: block; margin-top: 8px;">Dexcom account region<br><select name="dexcom_region" style="width: 100%;">${Object.entries(DEXCOM_REGIONS)
+        .map(([value, r]) => `<option value="${value}"${value === dexcomRegion ? " selected" : ""}>${escapeHtml(r.label)}</option>`)
+        .join("")}</select></label>
+      <p class="meta">Where the Dexcom account was created. Changing it later means connecting Dexcom again.</p>`;
+  const section = (provider: WearableProvider, name: string) => `
     <div class="card">
       <div class="card-head"><h3>${name}</h3>${configured[provider] ? statusPill("ok", "Saved") : statusPill("off", "Not set up")}</div>
       <p class="meta">${configured[provider] ? "Leave these blank to keep the saved credentials, or paste new ones to replace them." : `Paste the ${name} client ID and secret from the AyuOS team. Skip this if you don't use ${name}.`}</p>
       <label>Client ID<br><input name="${provider}_client_id" autocomplete="off" spellcheck="false" style="width: 100%;"></label>
       <label style="display: block; margin-top: 8px;">Client secret<br><input name="${provider}_client_secret" type="password" autocomplete="off" style="width: 100%;"></label>
+      ${provider === "dexcom" ? regionPicker : ""}
     </div>`;
   const body = `
-    <h1>Set up Oura and Whoop</h1>
-    <p class="lede">AyuOS talks to Oura and Whoop through the team's registered app. Enter its credentials once; after that you just log in with your own Oura or Whoop account and everything downloads by itself.</p>
+    <h1>Set up your devices</h1>
+    <p class="lede">AyuOS talks to Oura, Whoop and Dexcom through the team's registered apps. Enter their credentials once; after that you just log in with your own account and everything downloads by itself.</p>
     ${error ? `<div class="alert bad">${escapeHtml(error)}</div>` : ""}
     <form method="post" action="/setup/wearables">
       ${then ? `<input type="hidden" name="then" value="${escapeHtml(then)}">` : ""}
-      <div class="grid">${section("oura", "Oura")}${section("whoop", "Whoop")}</div>
+      <div class="grid">${section("oura", "Oura")}${section("whoop", "Whoop")}${section("dexcom", "Dexcom")}</div>
       <p style="margin-top: 16px;"><button class="btn" type="submit">${then ? `Save and connect ${escapeHtml(PROVIDER_NAMES[then] ?? then)}` : "Save"}</button> &nbsp; <a href="/">Cancel</a></p>
       <p class="meta">Saved in this Mac's Keychain, never in the AyuOS folder or the database.</p>
     </form>`;
@@ -590,7 +604,7 @@ export function ehrDataPage(
   return layout("AyuOS — Hospital records", body, "", "/data/ehr");
 }
 
-const PROVIDER_NAMES: Record<string, string> = { oura: "Oura", whoop: "Whoop" };
+const PROVIDER_NAMES: Record<string, string> = { oura: "Oura", whoop: "Whoop", dexcom: "Dexcom" };
 
 // Shown when the wearable's own login page refuses or the user cancels.
 export function wearableConnectErrorPage(provider: string, error: string, description: string | null): string {

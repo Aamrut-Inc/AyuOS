@@ -42,7 +42,7 @@ interface ToolDef<I> {
 
 const LIMIT = 50;
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Local date, YYYY-MM-DD");
-const provider = z.enum(["oura", "whoop", "apple_health"]);
+const provider = z.enum(["oura", "whoop", "apple_health", "dexcom"]);
 
 // Lists go in as JSON: Bun's unsafe() can't bind JS arrays as Postgres arrays.
 const arr = (n: number) => `ARRAY(SELECT jsonb_array_elements_text($${n}::text::jsonb))`;

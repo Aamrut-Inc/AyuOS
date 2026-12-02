@@ -3,12 +3,20 @@ import { syncProvider } from "../extract/wearables/sync";
 import { authorizeUrl } from "../extract/wearables/oauth";
 import {
   credentialsFor,
+  dexcomRegion,
+  isDexcomRegion,
   isWearableProvider,
   localUserId,
   PROVIDERS,
   saveCredentials,
+  saveDexcomRegion,
+  WEARABLE_PROVIDERS,
   type WearableProvider
 } from "../extract/wearables/providers";
+
+function wearablesConfigured(): Record<WearableProvider, boolean> {
+  return Object.fromEntries(WEARABLE_PROVIDERS.map((p) => [p, credentialsFor(p) !== null])) as Record<WearableProvider, boolean>;
+}
 import { WearableConnectionStore } from "../load/wearable-connections";
 import { newLoginState, startWearableCallbackServer } from "./wearable-callback";
 import { parseVitalsFromZip } from "../extract/apple-health/parse-vitals";
@@ -108,7 +116,7 @@ function wearableJob(provider: WearableProvider) {
   };
 }
 
-const scheduler = new Scheduler(loadPostgresConfig(), [wearableJob("oura"), wearableJob("whoop"), agentNightlyJob]);
+const scheduler = new Scheduler(loadPostgresConfig(), [...WEARABLE_PROVIDERS.map(wearableJob), agentNightlyJob]);
 
 // One-off, user-triggered work (EHR import, Apple Health upload) is logged to
 // the same run history as scheduled jobs so the status panel covers both.
@@ -230,7 +238,7 @@ Bun.serve({
           fileVaultOn: fileVaultOn(),
           syncing: url.searchParams.get("syncing") === "1",
           hospitalsCard: hospitalsCard(hospitalConnections),
-          wearablesConfigured: { oura: credentialsFor("oura") !== null, whoop: credentialsFor("whoop") !== null },
+          wearablesConfigured: wearablesConfigured(),
           checklist: {
             wearable: connections.some((c) => c.status === "active"),
             hospital: hospitalConnections.some((c) => c.lastImportStatus === "success"),
@@ -242,9 +250,9 @@ Bun.serve({
       );
     }
 
-    const connectMatch = url.pathname.match(/^\/connect\/(oura|whoop)$/);
-    if (connectMatch) {
-      const provider = connectMatch[1] as WearableProvider;
+    const connectMatch = url.pathname.match(/^\/connect\/([a-z]+)$/);
+    if (connectMatch && isWearableProvider(connectMatch[1])) {
+      const provider = connectMatch[1];
       if (!credentialsFor(provider)) {
         return Response.redirect(`http://127.0.0.1:${PORT}/setup/wearables?then=${provider}`, 302);
       }
@@ -252,27 +260,36 @@ Bun.serve({
     }
 
     if (url.pathname === "/setup/wearables") {
-      const configured = { oura: credentialsFor("oura") !== null, whoop: credentialsFor("whoop") !== null };
+      const configured = wearablesConfigured();
       if (req.method !== "POST") {
         const then = url.searchParams.get("then");
-        return html(wearableSetupPage(configured, then && isWearableProvider(then) ? then : null));
+        return html(wearableSetupPage(configured, then && isWearableProvider(then) ? then : null, null, dexcomRegion()));
       }
 
       const form = await req.formData();
       const field = (name: string) => String(form.get(name) ?? "").trim();
       const then = field("then");
       const next = isWearableProvider(then) ? then : null;
-      for (const provider of ["oura", "whoop"] as const) {
+      for (const provider of WEARABLE_PROVIDERS) {
         const clientId = field(`${provider}_client_id`);
         const clientSecret = field(`${provider}_client_secret`);
         if (!clientId && !clientSecret) continue;
         if (!clientId || !clientSecret) {
-          return html(wearableSetupPage(configured, next, `Enter both the ${PROVIDERS[provider].name} client ID and the client secret.`));
+          return html(wearableSetupPage(configured, next, `Enter both the ${PROVIDERS[provider].name} client ID and the client secret.`, dexcomRegion()));
         }
         try {
           saveCredentials(provider, { clientId, clientSecret });
         } catch (error) {
-          return html(wearableSetupPage(configured, next, error instanceof Error ? error.message : String(error)));
+          return html(wearableSetupPage(configured, next, error instanceof Error ? error.message : String(error), dexcomRegion()));
+        }
+      }
+      // A Dexcom login belongs to one region's servers.
+      const region = field("dexcom_region");
+      if (isDexcomRegion(region) && region !== dexcomRegion()) {
+        try {
+          saveDexcomRegion(region);
+        } catch (error) {
+          return html(wearableSetupPage(configured, next, error instanceof Error ? error.message : String(error), dexcomRegion()));
         }
       }
       // Straight on to the provider's login when setup was started from a Connect button.
@@ -293,8 +310,7 @@ Bun.serve({
     }
 
     if (url.pathname === "/sync/now" && req.method === "POST") {
-      void scheduler.runNow("wearables-oura", "manual");
-      void scheduler.runNow("wearables-whoop", "manual");
+      for (const provider of WEARABLE_PROVIDERS) void scheduler.runNow(`wearables-${provider}`, "manual");
       return Response.redirect(`http://127.0.0.1:${PORT}/?syncing=1`, 303);
     }
 

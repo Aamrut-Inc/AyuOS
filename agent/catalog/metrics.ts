@@ -1,6 +1,6 @@
 // The metric catalog: one entry per (metric_type, source_provider) that
 // AyuOS writes to timeseries.readings (handbook §4.3; extract/wearables/oura.ts,
-// whoop.ts, extract/apple-health/parse-vitals.ts). Seeded into
+// whoop.ts, dexcom.ts, extract/apple-health/parse-vitals.ts). Seeded into
 // agent.metric_catalog by load/migrations/0013_agent_metric_catalog.sql, which
 // is generated from this file (bun run agent/catalog/generate-seed.ts).
 //
@@ -10,7 +10,7 @@
 
 export type ValueKind = "continuous_sample" | "daily_value" | "per_session" | "snapshot" | "ordinal" | "score";
 export type DayAnchor = "records_day" | "local_ts" | "sync_time";
-export type Provider = "oura" | "whoop" | "apple_health";
+export type Provider = "oura" | "whoop" | "apple_health" | "dexcom";
 
 export interface MetricEntry {
   metric_type: string;
@@ -232,11 +232,28 @@ const APPLE: Record<string, Spec> = {
   height: { display_name: "Height (Apple Health)", definition: "Height measurements from the iPhone Health export.", unit_canonical: "cm", value_kind: "continuous_sample", day_anchor: "local_ts", comparable_group: "body_height" }
 };
 
+const CGM_NOTE = "Measured in the fluid under the skin: it lags blood glucose by about 5-15 minutes and reads differently from a lab or fingerstick value. Never compare or merge it with blood_glucose or lab glucose.";
+
+const DEXCOM: Record<string, Spec> = {
+  cgm_glucose: { display_name: "Glucose, CGM (Dexcom)", definition: "Sensor glucose from the Dexcom CGM, about every 5 minutes. context holds Dexcom's trend arrow (e.g. flat, singleUp).", unit_canonical: "mg/dL", value_kind: "continuous_sample", comparable_group: "cgm_glucose", cautions: `${CGM_NOTE} Readings outside the sensor's range (below 40 or above 400 mg/dL) are missing, not stored.` },
+  cgm_glucose_trend_rate: { display_name: "Glucose rate of change, CGM (Dexcom)", definition: "How fast sensor glucose is changing, in mg/dL per minute, as computed by Dexcom.", unit_canonical: "mg/dL/min", value_kind: "continuous_sample", comparable_group: "dexcom:cgm_glucose_trend_rate" },
+  blood_glucose: { display_name: "Glucose, fingerstick (Dexcom app)", definition: "Fingerstick blood glucose entered in the Dexcom app, as a calibration or a logged value (context says which).", unit_canonical: "mg/dL", value_kind: "continuous_sample", comparable_group: "blood_glucose", cautions: "Typed in by the person, not measured by the sensor." },
+  carbs_intake: { display_name: "Carbohydrates logged (Dexcom app)", definition: "Grams of carbohydrate the person logged in the Dexcom app at one time.", unit_canonical: "g", value_kind: "per_session", comparable_group: "carbs_intake", cautions: "Only what the person chose to log; a day with nothing logged is not a day with no carbs." },
+  insulin_dose: { display_name: "Insulin logged (Dexcom app)", definition: "Units of insulin the person logged in the Dexcom app; context holds fastActing or longActing.", unit_canonical: "units", value_kind: "per_session", comparable_group: "insulin_dose", cautions: "Self-logged, not from a pump or pen; may be incomplete." }
+};
+
+const APPLE_GLUCOSE: Record<string, Spec> = {
+  cgm_glucose: { display_name: "Glucose, CGM (Apple Health)", definition: "Sensor glucose written to Apple Health by a CGM app (Dexcom, Libre and others); context holds the app's name.", unit_canonical: "mg/dL", value_kind: "continuous_sample", comparable_group: "cgm_glucose", cautions: `${CGM_NOTE} If Dexcom is also connected directly, these may be the same readings again; don't add them together.` },
+  blood_glucose: { display_name: "Glucose, meter (Apple Health)", definition: "Blood glucose written to Apple Health by a glucose meter or typed in; context holds the app's name.", unit_canonical: "mg/dL", value_kind: "continuous_sample", comparable_group: "blood_glucose" }
+};
+
 // Oura daily values sit at UTC midnight of their day label or at the local
 // start of the activity day; Whoop's at its cycle, sleep or workout start.
 // Both resolve to the provider's own day (agent._wearable_day_anchor).
 export const METRIC_CATALOG: MetricEntry[] = [
   ...entries("oura", "records_day", OURA),
   ...entries("whoop", "records_day", WHOOP),
-  ...entries("apple_health", "local_ts", APPLE)
+  ...entries("apple_health", "local_ts", APPLE),
+  ...entries("apple_health", "local_ts", APPLE_GLUCOSE),
+  ...entries("dexcom", "local_ts", DEXCOM)
 ];

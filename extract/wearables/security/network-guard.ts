@@ -2,7 +2,7 @@ import { PROVIDERS } from "../providers";
 
 // Wearable code may only talk to the providers' own API and token hosts.
 const ALLOWED_HOSTS = new Set(
-  Object.values(PROVIDERS).flatMap((p) => [new URL(p.apiBase).hostname, new URL(p.tokenUrl).hostname])
+  Object.values(PROVIDERS).flatMap((p) => p.hosts ?? [new URL(p.apiBase).hostname, new URL(p.tokenUrl).hostname])
 );
 
 export function assertAllowedOutgoingUrl(url: string): void {

@@ -8,7 +8,7 @@ const SECTIONS = `
     <h2 style="margin-top: 0;">Getting started</h2>
     <p>AyuOS gathers your health data from different places into one private record on this Mac. Setting it up takes about 10 minutes:</p>
     <ol>
-      <li><a href="#wearables">Connect your Oura or Whoop</a></li>
+      <li><a href="#wearables">Connect your Oura, Whoop or Dexcom</a></li>
       <li><a href="#hospital">Add your hospital</a> (any US health system that uses MyChart)</li>
       <li><a href="#labs">Add lab report PDFs</a> (optional)</li>
       <li><a href="#apple-health">Import Apple Health</a> (optional)</li>
@@ -18,15 +18,16 @@ const SECTIONS = `
   </div>
 
   <div class="card help-section" id="wearables">
-    <h2 style="margin-top: 0;">1. Connect your Oura or Whoop</h2>
+    <h2 style="margin-top: 0;">1. Connect your Oura, Whoop or Dexcom</h2>
     <ol>
-      <li>On the <a href="/">Home</a> page, find the <strong>Oura</strong> or <strong>Whoop</strong> card and click <strong>Connect</strong>.</li>
-      <li>Your web browser opens the Oura or Whoop sign-in page. Log in with the same account you use in their phone app.</li>
+      <li>On the <a href="/">Home</a> page, find the <strong>Oura</strong>, <strong>Whoop</strong> or <strong>Dexcom CGM</strong> card and click <strong>Connect</strong>.</li>
+      <li>Your web browser opens the Oura, Whoop or Dexcom sign-in page. Log in with the same account you use in their phone app.</li>
       <li>Click <strong>Allow</strong> (or <strong>Accept</strong>) to let AyuOS read your data.</li>
       <li>You're brought back to AyuOS and the card shows <span class="pill ok">Connected</span>.</li>
     </ol>
     <p>Your full history downloads in the background — a few minutes, longer if you've worn the device for years. After that, new data arrives every 30 minutes.</p>
-    <p class="meta">The first time, AyuOS asks for the Oura/Whoop app credentials (a client ID and secret from the AyuOS team). Paste them in once; they're saved in this Mac's Keychain. To change them later, open <a href="/setup/wearables">Set up Oura and Whoop</a>.</p>
+    <p class="meta">The first time, AyuOS asks for the Oura/Whoop/Dexcom app credentials (a client ID and secret from the AyuOS team). Paste them in once; they're saved in this Mac's Keychain. For Dexcom, also pick the region your Dexcom account is in. To change them later, open <a href="/setup/wearables">Set up your devices</a>.</p>
+    <p class="meta"><strong>Dexcom:</strong> glucose reaches AyuOS 1 hour (US) to 3 hours (elsewhere) after the phone uploads it, so the newest readings show up a little late. <strong>FreeStyle Libre</strong> has no direct connection; let the Libre app write to Apple Health and import that (step 4).</p>
   </div>
 
   <div class="card help-section" id="hospital">
@@ -55,6 +56,7 @@ const SECTIONS = `
   <div class="card help-section" id="apple-health">
     <h2 style="margin-top: 0;">4. Import Apple Health (optional)</h2>
     <ol>
+      <li>Using a <strong>FreeStyle Libre</strong> or another CGM? First turn on Apple Health sharing in that app's settings, so its glucose readings are in the export.</li>
       <li>On your iPhone, open the <strong>Health</strong> app.</li>
       <li>Tap your <strong>profile picture</strong> in the top-right corner.</li>
       <li>Scroll down and tap <strong>Export All Health Data</strong>, then <strong>Export</strong>. This can take a few minutes.</li>

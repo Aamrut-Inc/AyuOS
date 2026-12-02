@@ -1027,7 +1027,7 @@ CREATE VIEW agent.v_data_freshness AS
 SELECT
   'wearable'::text                  AS kind,
   p.provider                        AS source,
-  CASE p.provider WHEN 'oura' THEN 'Oura' WHEN 'whoop' THEN 'Whoop' ELSE 'Apple Health' END AS display_name,
+  CASE p.provider WHEN 'oura' THEN 'Oura' WHEN 'whoop' THEN 'Whoop' WHEN 'dexcom' THEN 'Dexcom' ELSE 'Apple Health' END AS display_name,
   CASE WHEN p.provider = 'apple_health' THEN 'manual_upload'
        ELSE coalesce(w.status, 'not_connected') END AS status,
   false                             AS sandbox,
@@ -1037,7 +1037,7 @@ SELECT
        ELSE w.last_synced_at END    AS last_sync_at,
   w.last_error,
   NULL::int                         AS item_count
-FROM (VALUES ('oura'), ('whoop'), ('apple_health')) AS p(provider)
+FROM (VALUES ('oura'), ('whoop'), ('dexcom'), ('apple_health')) AS p(provider)
 LEFT JOIN ops.wearable_connections w ON w.provider = p.provider
 UNION ALL
 SELECT
