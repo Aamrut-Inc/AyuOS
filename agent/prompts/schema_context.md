@@ -37,7 +37,7 @@ Query only these views, always as `agent.<view>`. Dates are local calendar dates
 - `agent.v_metric_catalog(metric_type, source_provider, display_name, definition, unit_canonical, value_kind, ordinal_labels, comparable_group, day_anchor, cautions, first_day, last_day, days_with_data)`.
 - `agent.v_data_freshness(kind, source, display_name, status, sandbox, last_data_at, last_sync_at, last_error, item_count)`.
 
-Provider values are lowercase: `oura`, `whoop`, `apple_health`.
+Provider values are lowercase: `oura`, `whoop`, `dexcom`, `libre`, `apple_health`.
 
 ## Never compare across these groups
 - Oura `heart_rate_variability_sdnn` (SDNN) vs Whoop `heart_rate_variability_rmssd` / `whoop_hrv_rmssd_ms` (RMSSD).

@@ -20,6 +20,7 @@ function wearablesConfigured(): Record<WearableProvider, boolean> {
 import { WearableConnectionStore } from "../load/wearable-connections";
 import { newLoginState, startWearableCallbackServer } from "./wearable-callback";
 import { parseVitalsFromZip } from "../extract/apple-health/parse-vitals";
+import { importLibreCsv } from "../extract/libre/import";
 import { TimeseriesStore } from "../load/timeseries";
 import { loadProviderConfig, type Hospital } from "../extract/ehr/config";
 import { checkClientKnown } from "../extract/ehr/auth/check-client";
@@ -445,6 +446,29 @@ Bun.serve({
         });
       } catch (error) {
         console.error("Apple Health upload failed:", error instanceof Error ? error.message : error);
+        return new Response(
+          JSON.stringify({ error: error instanceof Error ? error.message : "Upload failed" }),
+          { status: 500, headers: { "content-type": "application/json" } }
+        );
+      }
+    }
+
+    if (url.pathname === "/upload/libre" && req.method === "POST") {
+      try {
+        const formData = await req.formData();
+        const file = formData.get("file");
+        if (!(file instanceof File)) {
+          return new Response(JSON.stringify({ error: "No file uploaded" }), { status: 400, headers: { "content-type": "application/json" } });
+        }
+        const text = await file.text();
+        const result = await recordRun("libre-upload", "manual", async () => {
+          const imported = await importLibreCsv(text, userId, loadPostgresConfig());
+          await agentAfterWearableSync();
+          return imported;
+        });
+        return new Response(JSON.stringify(result), { headers: { "content-type": "application/json" } });
+      } catch (error) {
+        console.error("Libre upload failed:", error instanceof Error ? error.message : error);
         return new Response(
           JSON.stringify({ error: error instanceof Error ? error.message : "Upload failed" }),
           { status: 500, headers: { "content-type": "application/json" } }

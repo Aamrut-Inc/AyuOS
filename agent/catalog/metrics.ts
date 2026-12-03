@@ -1,6 +1,6 @@
 // The metric catalog: one entry per (metric_type, source_provider) that
 // AyuOS writes to timeseries.readings (handbook §4.3; extract/wearables/oura.ts,
-// whoop.ts, dexcom.ts, extract/apple-health/parse-vitals.ts). Seeded into
+// whoop.ts, dexcom.ts, extract/apple-health/parse-vitals.ts, extract/libre/parse-csv.ts). Seeded into
 // agent.metric_catalog by load/migrations/0013_agent_metric_catalog.sql, which
 // is generated from this file (bun run agent/catalog/generate-seed.ts).
 //
@@ -10,7 +10,7 @@
 
 export type ValueKind = "continuous_sample" | "daily_value" | "per_session" | "snapshot" | "ordinal" | "score";
 export type DayAnchor = "records_day" | "local_ts" | "sync_time";
-export type Provider = "oura" | "whoop" | "apple_health" | "dexcom";
+export type Provider = "oura" | "whoop" | "apple_health" | "dexcom" | "libre";
 
 export interface MetricEntry {
   metric_type: string;
@@ -247,6 +247,14 @@ const APPLE_GLUCOSE: Record<string, Spec> = {
   blood_glucose: { display_name: "Glucose, meter (Apple Health)", definition: "Blood glucose written to Apple Health by a glucose meter or typed in; context holds the app's name.", unit_canonical: "mg/dL", value_kind: "continuous_sample", comparable_group: "blood_glucose" }
 };
 
+const LIBRE: Record<string, Spec> = {
+  cgm_glucose: { display_name: "Glucose, CGM (FreeStyle Libre)", definition: "Sensor glucose from a FreeStyle Libre, imported from a LibreView CSV export. context is historic (stored automatically every 15 minutes, 5 on Libre 3) or scan (taken when the sensor was scanned).", unit_canonical: "mg/dL", value_kind: "continuous_sample", comparable_group: "cgm_glucose", cautions: `${CGM_NOTE} LO/HI readings are not stored. Data only goes up to the last CSV the person uploaded. If Libre also writes to Apple Health, these may be the same readings again; don't add them together.` },
+  blood_glucose: { display_name: "Glucose, fingerstick (Libre reader)", definition: "Blood glucose measured with the test-strip port of a FreeStyle Libre reader.", unit_canonical: "mg/dL", value_kind: "continuous_sample", comparable_group: "blood_glucose" },
+  blood_ketone: { display_name: "Blood ketone (Libre reader)", definition: "Blood beta-ketone measured with a ketone strip in a FreeStyle Libre reader.", unit_canonical: "mmol/L", value_kind: "continuous_sample", comparable_group: "blood_ketone" },
+  carbs_intake: { display_name: "Carbohydrates logged (Libre)", definition: "Grams of carbohydrate the person logged in the LibreLink app or reader at one time.", unit_canonical: "g", value_kind: "per_session", comparable_group: "carbs_intake", cautions: "Only what the person chose to log; a day with nothing logged is not a day with no carbs." },
+  insulin_dose: { display_name: "Insulin logged (Libre)", definition: "Units of insulin the person logged in the LibreLink app or reader; context holds fastActing or longActing.", unit_canonical: "units", value_kind: "per_session", comparable_group: "insulin_dose", cautions: "Self-logged, not from a pump or pen; may be incomplete." }
+};
+
 // Oura daily values sit at UTC midnight of their day label or at the local
 // start of the activity day; Whoop's at its cycle, sleep or workout start.
 // Both resolve to the provider's own day (agent._wearable_day_anchor).
@@ -255,5 +263,6 @@ export const METRIC_CATALOG: MetricEntry[] = [
   ...entries("whoop", "records_day", WHOOP),
   ...entries("apple_health", "local_ts", APPLE),
   ...entries("apple_health", "local_ts", APPLE_GLUCOSE),
-  ...entries("dexcom", "local_ts", DEXCOM)
+  ...entries("dexcom", "local_ts", DEXCOM),
+  ...entries("libre", "local_ts", LIBRE)
 ];

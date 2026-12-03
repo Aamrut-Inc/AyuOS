@@ -26,6 +26,9 @@ export interface WearableReading {
   sourceDevice: string | null;
   // Qualifier such as the activity of a heart-rate sample or a workout's sport.
   context?: string | null;
+  // The device's wall-clock time, "YYYY-MM-DDTHH:MM:SS", for sources that
+  // give no zone (Libre); ts is derived from it.
+  sourceLocalTs?: string | null;
 }
 
 export type PushReading = (metricType: string, ts: string, value: unknown, unit: string, context?: string | null) => void;

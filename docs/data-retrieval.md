@@ -75,7 +75,16 @@ Same machinery as Oura/Whoop (connect, Keychain credentials, encrypted rotating 
 `export.zip` dropped on the home page → `extract/apple-health/parse-vitals.ts` → `timeseries.readings` (source `apple_health`).
 
 - Vitals (heart rate, SpO2, respiratory rate, weight, height) from `export_cda.xml`.
-- Glucose from `export.xml` (`HKQuantityTypeIdentifierBloodGlucose`), read as a stream because the file can be gigabytes. Values written by CGM apps (Dexcom, Libre, Stelo, Lingo, Guardian, Eversense, xDrip, Juggluco…, matched on the app name) become `cgm_glucose`, others `blood_glucose`; `context` holds the app name; Apple's `mmol<180.155…>/L` is converted to mg/dL. This is the route for **FreeStyle Libre**, which has no public API: the Libre app writes to Apple Health, the user exports and uploads.
+- Glucose from `export.xml` (`HKQuantityTypeIdentifierBloodGlucose`), read as a stream because the file can be gigabytes. Values written by CGM apps (Dexcom, Libre, Stelo, Lingo, Guardian, Eversense, xDrip, Juggluco…, matched on the app name) become `cgm_glucose`, others `blood_glucose`; `context` holds the app name; Apple's `mmol<180.155…>/L` is converted to mg/dL. (FreeStyle Libre: see 3c-2; the LibreLink app often doesn't write to Apple Health.)
+
+### 3c-2. FreeStyle Libre (LibreView CSV)
+
+Libre has no public API, and the LibreLink app doesn't write to Apple Health for many users. The LibreView CSV (libreview.com → Glucose History → Download glucose data) dropped on the home page → `extract/libre/parse-csv.ts` + `import.ts` → `timeseries.readings` (source `libre`, `source_device` = Device column). Also `bun run cli/import-libre.ts <file.csv>`.
+
+- **Readings:** `cgm_glucose` (context `historic` = automatic every 15 min / 5 on Libre 3, or `scan`; historic wins when both share a minute), `blood_glucose` (reader strip, context `fingerstick`), `blood_ketone` (mmol/L), `insulin_dose` (context fastActing/longActing, as Dexcom), `carbs_intake` (g). Meal/Correction/User Change insulin (a breakdown of the rapid-acting dose) and carb servings are skipped. LO/HI are skipped. Glucose in mmol/L is converted to mg/dL.
+- **Time:** "Device Timestamp" is local wall-clock with no zone. It's converted to UTC in Postgres as the instant `agent.local_ts()` maps back to the same wall-clock time (tz_history, else the current zone), so agent views show the time the device showed.
+- **Date order:** MM-DD-YYYY (US) vs DD-MM-YYYY is read off the data (any day > 12); if every row is ambiguous, AM/PM times mean US. English headers only.
+- Re-uploads and overlapping exports are idempotent (readings upsert on metric + ts + source).
 
 ### 3d. Lab report PDFs
 
@@ -123,6 +132,6 @@ Migrations: `load/migrations/*.sql`, idempotent, applied by `bun run migrate` an
 - Hospital records are a manual, one-time pull per login (no background refresh) by design.
 - Wearable app credentials are shared with each teammate, who pastes them into the app (team-only for now); a hosted token broker is the path for outside users. Oura/Whoop developer apps are capped (~10 users) until approved.
 - Oura, Whoop and Dexcom are implemented directly; others (Garmin, Fitbit, …) need their own fetchers and developer registrations.
-- FreeStyle Libre has no public API: only via Apple Health uploads. Dexcom data is 1-3 h behind real time (Dexcom's API delay), and a Dexcom user who also uploads Apple Health may have the same CGM values under both `dexcom` and `apple_health`.
+- FreeStyle Libre has no public API: only via LibreView CSV uploads (or Apple Health, where the app writes to it). Dexcom data is 1-3 h behind real time (Dexcom's API delay), and a Dexcom user who also uploads Apple Health may have the same CGM values under both `dexcom` and `apple_health`.
 - Apple Health is upload-only (automatic sync would need an iPhone app).
 - macOS only.

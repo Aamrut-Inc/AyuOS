@@ -10,7 +10,8 @@ const READING_COLUMNS = [
   "unit",
   "source_provider",
   "source_device",
-  "context"
+  "context",
+  "source_local_ts"
 ] as const;
 
 function monthBounds(date: Date): { start: Date; end: Date; label: string } {
@@ -64,7 +65,8 @@ export class TimeseriesStore {
       unit: r.unit,
       source_provider: r.sourceProvider,
       source_device: r.sourceDevice,
-      context: r.context ?? null
+      context: r.context ?? null,
+      source_local_ts: r.sourceLocalTs ?? null
     }));
 
     await this.sql`
@@ -74,6 +76,7 @@ export class TimeseriesStore {
         unit = EXCLUDED.unit,
         source_device = EXCLUDED.source_device,
         context = EXCLUDED.context,
+        source_local_ts = EXCLUDED.source_local_ts,
         fetched_at = now()
     `;
   }

@@ -134,43 +134,46 @@ const NAV: Array<[string, string]> = [
   ["/help", "Help"]
 ];
 
+// Home-page file drops: Apple Health export.zip and LibreView CSV.
 const DROPZONE_SCRIPT = `
-  const zone = document.getElementById('apple-health-dropzone');
-  const input = document.getElementById('apple-health-file-input');
+  function wireUpload(name, url, describe) {
+    const zone = document.getElementById(name + '-dropzone');
+    const input = document.getElementById(name + '-file-input');
+    if (!zone || !input) return;
 
-  async function uploadFile(file) {
-    zone.textContent = 'Uploading ' + file.name + '...';
-    const formData = new FormData();
-    formData.append('file', file);
-    try {
-      const res = await fetch('/upload/apple-health', { method: 'POST', body: formData });
-      const payload = await res.json();
-      if (!res.ok) throw new Error(payload.error || 'Upload failed');
-      zone.textContent = 'Stored ' + payload.stored + ' reading(s). Redirecting...';
-      window.location.href = '/data/wearables?syncing=1';
-    } catch (err) {
-      zone.textContent = 'Upload failed: ' + err.message + ' (drop the file again to retry)';
+    async function uploadFile(file) {
+      zone.textContent = 'Uploading ' + file.name + '...';
+      const formData = new FormData();
+      formData.append('file', file);
+      try {
+        const res = await fetch(url, { method: 'POST', body: formData });
+        const payload = await res.json();
+        if (!res.ok) throw new Error(payload.error || 'Upload failed');
+        zone.textContent = describe(payload) + ' Redirecting...';
+        window.location.href = '/data/wearables?syncing=1';
+      } catch (err) {
+        zone.textContent = 'Upload failed: ' + err.message + ' (drop the file again to retry)';
+      }
     }
-  }
 
-  if (zone && input) {
     zone.addEventListener('click', () => input.click());
     input.addEventListener('change', () => {
       if (input.files[0]) uploadFile(input.files[0]);
     });
-
     ['dragenter', 'dragover'].forEach((evt) =>
       zone.addEventListener(evt, (e) => { e.preventDefault(); zone.classList.add('drag-over'); })
     );
-    ['dragleave'].forEach((evt) =>
-      zone.addEventListener(evt, (e) => { e.preventDefault(); zone.classList.remove('drag-over'); })
-    );
+    zone.addEventListener('dragleave', (e) => { e.preventDefault(); zone.classList.remove('drag-over'); });
     zone.addEventListener('drop', (e) => {
       e.preventDefault();
       zone.classList.remove('drag-over');
       if (e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]);
     });
   }
+
+  wireUpload('apple-health', '/upload/apple-health', (p) => 'Stored ' + p.stored + ' reading(s).');
+  wireUpload('libre', '/upload/libre', (p) =>
+    'Stored ' + p.stored + ' reading(s)' + (p.first ? ' from ' + p.first.slice(0, 10) + ' to ' + p.last.slice(0, 10) : '') + '.');
 `;
 
 export function layout(title: string, body: string, script = "", active = ""): string {
@@ -222,6 +225,7 @@ const JOB_LABELS: Record<string, string> = {
   "wearables-whoop": "Whoop",
   "wearables-dexcom": "Dexcom",
   "apple-health-upload": "Apple Health upload",
+  "libre-upload": "FreeStyle Libre upload",
   "lab-pdf-upload": "Lab PDF upload"
 };
 
@@ -411,6 +415,16 @@ export function loginPage(connections: WearableConnection[], ehrConnected: boole
       ${appleLast ? `<p class="meta" style="margin: 8px 0 0;">Newest reading ${formatWhen(appleLast)} · <a href="/data/wearables?source=apple_health">View data</a></p>` : ""}
     </div>`;
 
+  const libreLast = meta.lastReadingByProvider.get("libre");
+  const libreCard = `
+    <div class="card">
+      <div class="card-head"><div class="icon">🩸</div><h3>FreeStyle Libre</h3>${libreLast ? statusPill("ok", "Imported") : statusPill("off", "Optional")}</div>
+      <p class="meta">Download your glucose data as a CSV from <strong>LibreView</strong> and drop it here. <a href="/help#libre">How?</a></p>
+      <div class="dropzone" id="libre-dropzone">Drop the LibreView .csv here, or click to choose</div>
+      <input type="file" id="libre-file-input" accept=".csv,text/csv" style="display:none;">
+      ${libreLast ? `<p class="meta" style="margin: 8px 0 0;">Newest reading ${formatWhen(libreLast)} · <a href="/data/wearables?source=libre">View data</a></p>` : ""}
+    </div>`;
+
   const body = `
     <h1>Your health, in one place</h1>
     <p class="lede">AyuOS collects your wearable, hospital and lab data on this Mac — automatically and privately.</p>
@@ -430,6 +444,7 @@ export function loginPage(connections: WearableConnection[], ehrConnected: boole
       ${wearableCard("oura", "Oura", "💍")}
       ${wearableCard("whoop", "Whoop", "⌚")}
       ${wearableCard("dexcom", "Dexcom CGM", "🩸")}
+      ${libreCard}
       ${meta.hospitalsCard ?? ""}
       ${meta.extraCards ?? ""}
       ${appleCard}

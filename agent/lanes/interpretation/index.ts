@@ -64,9 +64,9 @@ async function gatherEvidence(t: ToolContext, route: Route): Promise<ToolResult[
   ];
   const domains = new Set(route.domains);
   const providers = route.providers.length ? route.providers : (["oura", "whoop"] as const);
-  if (domains.has("sleep")) for (const p of providers.filter((x) => x !== "apple_health")) calls.push(["get_sleep_nights", { from: month, to: today, provider: p }]);
-  if (domains.has("recovery") || domains.has("heart")) for (const p of providers.filter((x) => x !== "apple_health")) calls.push(["get_recovery_daily", { from: month, to: today, provider: p }]);
-  if (domains.has("activity")) for (const p of providers.filter((x) => x !== "apple_health")) calls.push(["get_metric_daily", { metric_type: "steps", provider: p, from: month, to: today }]);
+  if (domains.has("sleep")) for (const p of providers.filter((x) => x !== "apple_health" && x !== "libre")) calls.push(["get_sleep_nights", { from: month, to: today, provider: p }]);
+  if (domains.has("recovery") || domains.has("heart")) for (const p of providers.filter((x) => x !== "apple_health" && x !== "libre")) calls.push(["get_recovery_daily", { from: month, to: today, provider: p }]);
+  if (domains.has("activity")) for (const p of providers.filter((x) => x !== "apple_health" && x !== "libre")) calls.push(["get_metric_daily", { metric_type: "steps", provider: p, from: month, to: today }]);
   if (domains.has("workouts")) calls.push(["list_workouts", { from: month, to: today, provider: null, sport: null }]);
   if (domains.has("body")) calls.push(["get_vitals", { vital: "body_weight", from: twoYears, to: today }]);
   const results = await Promise.all(calls.map(([name, input]) => runTool(name, input, t).catch(() => null)));

@@ -1027,17 +1027,18 @@ CREATE VIEW agent.v_data_freshness AS
 SELECT
   'wearable'::text                  AS kind,
   p.provider                        AS source,
-  CASE p.provider WHEN 'oura' THEN 'Oura' WHEN 'whoop' THEN 'Whoop' WHEN 'dexcom' THEN 'Dexcom' ELSE 'Apple Health' END AS display_name,
-  CASE WHEN p.provider = 'apple_health' THEN 'manual_upload'
+  CASE p.provider WHEN 'oura' THEN 'Oura' WHEN 'whoop' THEN 'Whoop' WHEN 'dexcom' THEN 'Dexcom' WHEN 'libre' THEN 'FreeStyle Libre' ELSE 'Apple Health' END AS display_name,
+  CASE WHEN p.provider IN ('apple_health', 'libre') THEN 'manual_upload'
        ELSE coalesce(w.status, 'not_connected') END AS status,
   false                             AS sandbox,
   (SELECT max(d.last_ts) FROM agent.v_wearable_daily d WHERE d.source_provider = p.provider AND NOT d.is_sync_time) AS last_data_at,
-  CASE WHEN p.provider = 'apple_health'
-       THEN (SELECT max(s.finished_at) FROM ops.sync_runs s WHERE s.job = 'apple-health-upload' AND s.status = 'success')
+  CASE WHEN p.provider IN ('apple_health', 'libre')
+       THEN (SELECT max(s.finished_at) FROM ops.sync_runs s
+             WHERE s.job = CASE p.provider WHEN 'libre' THEN 'libre-upload' ELSE 'apple-health-upload' END AND s.status = 'success')
        ELSE w.last_synced_at END    AS last_sync_at,
   w.last_error,
   NULL::int                         AS item_count
-FROM (VALUES ('oura'), ('whoop'), ('dexcom'), ('apple_health')) AS p(provider)
+FROM (VALUES ('oura'), ('whoop'), ('dexcom'), ('libre'), ('apple_health')) AS p(provider)
 LEFT JOIN ops.wearable_connections w ON w.provider = p.provider
 UNION ALL
 SELECT

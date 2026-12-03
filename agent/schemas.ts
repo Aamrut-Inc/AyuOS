@@ -11,7 +11,7 @@ export const RouterOutput = z.object({
   urgent_reason: z.string().nullable(),
   lane: z.enum(LANES),
   domains: z.array(z.enum(DOMAINS)),
-  providers: z.array(z.enum(["oura", "whoop", "apple_health", "dexcom"])),
+  providers: z.array(z.enum(["oura", "whoop", "apple_health", "dexcom", "libre"])),
   time_range_ids: z.array(z.string()),
   follows_up: z.boolean(),
   changes: z.array(z.object({ key: z.string(), value: z.string() })),

@@ -12,6 +12,7 @@ const SECTIONS = `
       <li><a href="#hospital">Add your hospital</a> (any US health system that uses MyChart)</li>
       <li><a href="#labs">Add lab report PDFs</a> (optional)</li>
       <li><a href="#apple-health">Import Apple Health</a> (optional)</li>
+      <li><a href="#libre">Import FreeStyle Libre</a> (optional)</li>
       <li><a href="#record">Open your health record</a></li>
     </ol>
     <p class="meta">After that you don't need to do anything — AyuOS keeps your data up to date on its own.</p>
@@ -27,7 +28,7 @@ const SECTIONS = `
     </ol>
     <p>Your full history downloads in the background — a few minutes, longer if you've worn the device for years. After that, new data arrives every 30 minutes.</p>
     <p class="meta">The first time, AyuOS asks for the Oura/Whoop/Dexcom app credentials (a client ID and secret from the AyuOS team). Paste them in once; they're saved in this Mac's Keychain. For Dexcom, also pick the region your Dexcom account is in. To change them later, open <a href="/setup/wearables">Set up your devices</a>.</p>
-    <p class="meta"><strong>Dexcom:</strong> glucose reaches AyuOS 1 hour (US) to 3 hours (elsewhere) after the phone uploads it, so the newest readings show up a little late. <strong>FreeStyle Libre</strong> has no direct connection; let the Libre app write to Apple Health and import that (step 4).</p>
+    <p class="meta"><strong>Dexcom:</strong> glucose reaches AyuOS 1 hour (US) to 3 hours (elsewhere) after the phone uploads it, so the newest readings show up a little late. <strong>FreeStyle Libre</strong> has no direct connection; import a LibreView download instead (<a href="#libre">see below</a>).</p>
   </div>
 
   <div class="card help-section" id="hospital">
@@ -56,7 +57,7 @@ const SECTIONS = `
   <div class="card help-section" id="apple-health">
     <h2 style="margin-top: 0;">4. Import Apple Health (optional)</h2>
     <ol>
-      <li>Using a <strong>FreeStyle Libre</strong> or another CGM? First turn on Apple Health sharing in that app's settings, so its glucose readings are in the export.</li>
+      <li>Using a CGM that shares with Apple Health? First turn on Apple Health sharing in that app's settings, so its glucose readings are in the export. (For FreeStyle Libre, use the <a href="#libre">LibreView import</a> instead.)</li>
       <li>On your iPhone, open the <strong>Health</strong> app.</li>
       <li>Tap your <strong>profile picture</strong> in the top-right corner.</li>
       <li>Scroll down and tap <strong>Export All Health Data</strong>, then <strong>Export</strong>. This can take a few minutes.</li>
@@ -64,6 +65,17 @@ const SECTIONS = `
       <li>Drag the <code>export.zip</code> file onto the <strong>Apple Health</strong> card on the Home page.</li>
     </ol>
     <p class="meta">Apple Health can't be synced automatically yet; repeat this whenever you want to bring it up to date.</p>
+  </div>
+
+  <div class="card help-section" id="libre">
+    <h2 style="margin-top: 0;">Import FreeStyle Libre (optional)</h2>
+    <p>The Libre app keeps your readings in <strong>LibreView</strong>, Abbott's website. Download them from there:</p>
+    <ol>
+      <li>On your Mac, go to <a href="https://www.libreview.com" target="_blank" rel="noopener">libreview.com</a> and sign in with your LibreLink account.</li>
+      <li>On the <strong>Glucose History</strong> page, click <strong>Download glucose data</strong> and complete the check. A <code>.csv</code> file is saved to your Downloads folder.</li>
+      <li>Drag that file onto the <strong>FreeStyle Libre</strong> card on the Home page.</li>
+    </ol>
+    <p class="meta">Repeat this whenever you want to bring it up to date — importing a file again, or one that overlaps an earlier one, never creates duplicates. LibreView times have no time zone, so they're read in the zone you were in at the time (from your Oura/Whoop history, otherwise this Mac's zone).</p>
   </div>
 
   <div class="card help-section" id="record">
