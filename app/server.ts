@@ -56,6 +56,7 @@ import { freeDiskBytes } from "../shared/disk";
 import { ensurePrivateDataDir, fileVaultOn } from "../shared/data-protection";
 import { agentAfterEhrImport, agentAfterWearableSync, agentNightlyJob } from "./agent-hooks";
 import { handleAgentRequest } from "./agent-routes";
+import { handleQueryRequest } from "./query-page";
 import { warmSandbox } from "../agent/sandbox/index";
 
 const PORT = Number(process.env.AYUOS_PORT ?? 3000);
@@ -185,6 +186,11 @@ Bun.serve({
         ? [...allowedHosts].some((h) => origin === `http://${h}`)
         : site === null || site === "same-origin" || site === "none";
       if (!sameOrigin) return new Response("Forbidden", { status: 403 });
+    }
+
+    if (url.pathname === "/query" || url.pathname.startsWith("/api/query/")) {
+      const response = await handleQueryRequest(req, url);
+      if (response) return response;
     }
 
     if (url.pathname === "/agent" || url.pathname.startsWith("/api/agent/")) {
