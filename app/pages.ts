@@ -128,6 +128,7 @@ const NAV: Array<[string, string]> = [
   ["/", "Home"],
   ["/record", "My record"],
   ["/agent", "Ask AI"],
+  ["/query", "Quick query"],
   ["/data/ehr", "Hospital records"],
   ["/labs", "Lab results"],
   ["/hospitals", "Hospitals"],

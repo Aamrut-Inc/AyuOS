@@ -26,7 +26,7 @@ export interface SqlCheck {
   views: string[];
 }
 
-function readingsWindowOk(sql: string): string | null {
+function readingsWindowOk(sql: string, maxDays = READINGS_MAX_DAYS): string | null {
   const text = sql.replace(/\s+/g, " ");
   if (!/\bmetric_type\s*=\s*'[^']+'/i.test(text)) return "v_readings queries must filter metric_type with = '<metric>'";
   const between = /\b(?:\w+\.)?ts\s+between\s+'([^']+)'(?:::\w+)?\s+and\s+'([^']+)'/i.exec(text);
@@ -42,11 +42,13 @@ function readingsWindowOk(sql: string): string | null {
   if (!from || !to) return "v_readings queries must bound ts with literal dates on both sides (ts >= '...' AND ts < '...')";
   const days = (Date.parse(to) - Date.parse(from)) / 86_400_000;
   if (!Number.isFinite(days) || days < 0) return "v_readings ts bounds are not valid dates";
-  if (days > READINGS_MAX_DAYS + 1) return `v_readings ts range is ${Math.round(days)} days; at most ${READINGS_MAX_DAYS} are allowed (use v_wearable_daily for longer periods)`;
+  if (days > maxDays + 1) return `v_readings ts range is ${Math.round(days)} days; at most ${maxDays} are allowed (use v_wearable_daily for longer periods)`;
   return null;
 }
 
-export function validateSql(raw: string): SqlCheck {
+// readingsMaxDays: quick queries aggregate in SQL and return a small table,
+// so they may scan a longer stretch of raw samples than the analysis lane.
+export function validateSql(raw: string, options: { readingsMaxDays?: number } = {}): SqlCheck {
   const sql = raw.trim().replace(/;\s*$/, "");
   let statements: Statement[];
   try {
@@ -103,7 +105,7 @@ export function validateSql(raw: string): SqlCheck {
 
   if (problems.length) return { ok: false, views: [...views], error: [...new Set(problems)].join("; ") };
   if (views.has("v_readings")) {
-    const problem = readingsWindowOk(sql);
+    const problem = readingsWindowOk(sql, options.readingsMaxDays);
     if (problem) return { ok: false, views: [...views], error: problem };
   }
   return { ok: true, views: [...views] };
