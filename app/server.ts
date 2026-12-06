@@ -290,7 +290,12 @@ Bun.serve({
       if (response) return response;
     }
 
-    if (url.pathname === "/agent" || url.pathname.startsWith("/api/agent/")) {
+    // The conversational assistant is off in this build (it lives on the
+    // ask-agent branch). Ask is Quick query; only the AI key and model
+    // settings endpoints stay, because Quick query uses them.
+    if (url.pathname === "/agent") return Response.redirect(`http://127.0.0.1:${PORT}/query`, 302);
+    if (url.pathname.startsWith("/api/agent/")) {
+      if (url.pathname !== "/api/agent/settings" && url.pathname !== "/api/agent/models") return new Response("Not found", { status: 404 });
       const response = await handleAgentRequest(req, url);
       if (response) return response;
     }

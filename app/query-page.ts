@@ -1,6 +1,6 @@
 import { agentRuntime } from "../agent/index";
 import { askQuickSql, runQuickSql } from "../agent/quick-sql";
-import { layout } from "./pages";
+import { icon, layout } from "./pages";
 
 // "Quick query": type a question, get the SQL and the table. The SQL can be
 // edited and run again without the AI. Served on 127.0.0.1 behind the same
@@ -27,6 +27,19 @@ const STYLE = `
   .q-actions { display: flex; gap: 10px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
   #q-result { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 14px; align-items: start; }
   #q-result[hidden] { display: none; }
+  .q-foot { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin: 18px 4px 0; }
+  .q-foot details { max-width: 640px; }
+  .q-foot summary { font-size: 12.5px; }
+  .q-foot p { margin: 8px 0 0; line-height: 1.5; }
+  .keycard { max-width: 560px; margin: 2vh auto 0; }
+  .keycard .row { display: flex; gap: 8px; margin-top: 14px; }
+  .keycard input { flex: 1; padding: 11px 14px; font-size: 15px; }
+  #setup:not([hidden]) ~ * { display: none !important; }
+  .settings-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .settings-grid label { display: flex; flex-direction: column; gap: 6px; }
+  .settings-grid input { width: 100%; box-sizing: border-box; }
+  .settings-msg { font-size: 12.5px; color: var(--muted); min-height: 16px; margin-top: 10px; }
+  @media (max-width: 900px) { .settings-grid { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 900px) { #q-result { grid-template-columns: minmax(0, 1fr); } }
 `;
 
@@ -117,8 +130,47 @@ $("#q-question").addEventListener("keydown", (e) => { if (e.key === "Enter" && !
 $("#q-rerun").addEventListener("click", rerun);
 $("#q-copy").addEventListener("click", () => navigator.clipboard.writeText($("#q-sql").value));
 $("#q-csv").addEventListener("click", csv);
+// AI key and model: the same settings the assistant used, kept in Keychain
+// and the agent settings table.
+let models = null;
+async function loadSettings() {
+  const res = await fetch("/api/agent/settings");
+  const s = await res.json().catch(() => ({}));
+  if (!res.ok) { $("#setup").hidden = false; $("#setup-text").textContent = s.error || "The AI isn't available."; return false; }
+  models = s.models;
+  $("#key-status").textContent = s.keys.openai ? "saved (" + s.keys.openai + ")" : "not set";
+  $("#setup").hidden = Boolean(s.keys.openai || s.models.strong.provider !== "openai");
+  $("#model").value = s.models.strong.model;
+  $("#tz").value = s.timezone.source === "user" ? s.timezone.value : "";
+  $("#tz").placeholder = "Follow this Mac (" + s.timezone.system + ")";
+  return $("#setup").hidden;
+}
+async function saveSettings(extra, msgEl) {
+  const body = { timezone: $("#tz").value.trim() || null, ...extra };
+  if (models && $("#model").value.trim()) body.models = { fast: models.fast, strong: { ...models.strong, model: $("#model").value.trim() } };
+  const res = await fetch("/api/agent/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const out = await res.json().catch(() => ({}));
+  msgEl.textContent = res.ok ? "Saved." : (out.error || "Couldn't save.");
+  if (res.ok) await loadSettings();
+  return res.ok;
+}
+$("#setup-save").addEventListener("click", async () => {
+  const key = $("#setup-key").value.trim(); if (!key) return;
+  if (await saveSettings({ openai_api_key: key }, $("#setup-msg"))) { $("#setup-key").value = ""; $("#q-question").focus(); }
+});
+$("#save-key").addEventListener("click", async () => {
+  const key = $("#key").value.trim();
+  if (await saveSettings(key ? { openai_api_key: key } : {}, $("#settings-msg"))) $("#key").value = "";
+});
+$("#settings").addEventListener("toggle", async () => {
+  if (!$("#settings").open || $("#models-list").children.length) return;
+  const res = await fetch("/api/agent/models"); const out = await res.json().catch(() => ({}));
+  if (res.ok) $("#models-list").innerHTML = out.models.map((m) => "<option value='" + esc(m) + "'>").join("");
+});
+
+const ready = loadSettings();
 const fromUrl = new URLSearchParams(location.search).get("q");
-if (fromUrl) { $("#q-question").value = fromUrl; ask(); }
+if (fromUrl) { $("#q-question").value = fromUrl; ready.then((ok) => ok && ask()); }
 for (const b of document.querySelectorAll(".suggestions button")) b.addEventListener("click", () => { $("#q-question").value = b.textContent; ask(); });
 `;
 
@@ -133,9 +185,14 @@ export function queryPage(): string {
   const body = `
     <style>${STYLE}</style>
     <div class="page-head">
-      <div><span class="eyebrow">Ask · Quick query</span><h1>Numbers, as a table</h1>
+      <div><span class="eyebrow">Ask</span><h1>Ask for numbers</h1>
       <p class="lede">The AI writes one database query and the app runs it read-only on this Mac. You see the table and the SQL, nothing else. The AI never sees your results.</p></div>
-      <a class="action light" href="/agent">Ask in conversation<span class="go">→</span></a>
+    </div>
+    <div id="setup" class="card keycard" hidden>
+      <div class="card-head"><div class="icon">${icon("lock")}</div><h3>Add your AI key to start</h3></div>
+      <p class="meta" id="setup-text">Ask uses OpenAI to turn your question into a database query. Paste an OpenAI API key; it's saved in this Mac's Keychain.</p>
+      <div class="row"><input id="setup-key" type="password" placeholder="sk-..." autocomplete="off" aria-label="OpenAI API key"><button id="setup-save" class="btn" type="button">Save</button></div>
+      <p class="settings-msg" id="setup-msg"></p>
     </div>
     <div class="q-composer">
       <textarea id="q-question" rows="1" placeholder="e.g. average glucose per week for the last 4 weeks" aria-label="Your question"></textarea>
@@ -158,8 +215,26 @@ export function queryPage(): string {
         </div>
         <p class="meta" style="margin-top:10px">Edit and run again: no AI involved. Agent views only.</p>
       </section>
-    </div>`;
-  return layout("Quick query · AyuOS", body, SCRIPT, "/query");
+    </div>
+    <div class="q-foot">
+      <details>
+        <summary>What's shared with OpenAI</summary>
+        <p>Your question (with your name, birth date, ID numbers, phone, email and address removed), a description of the database tables, today's date, and any database error from a failed attempt. Your readings, results and records are never sent: the query runs here and only you see the table.</p>
+      </details>
+      <span>Information, not medical advice.</span>
+    </div>
+    <details id="settings" class="card soft" style="margin-top:18px">
+      <summary>AI settings · key <span id="key-status"></span></summary>
+      <div class="settings-grid" style="margin-top:14px">
+        <label>OpenAI API key<input id="key" type="password" placeholder="Leave blank to keep" autocomplete="off"></label>
+        <label>Model<input id="model" list="models-list" spellcheck="false"></label>
+        <label>Time zone<input id="tz" placeholder="Follow this Mac"></label>
+      </div>
+      <datalist id="models-list"></datalist>
+      <div class="q-actions"><button id="save-key" class="btn" type="button">Save settings</button></div>
+      <p class="settings-msg" id="settings-msg"></p>
+    </details>`;
+  return layout("Ask · AyuOS", body, SCRIPT, "/query");
 }
 
 function json(data: unknown, status = 200): Response {
