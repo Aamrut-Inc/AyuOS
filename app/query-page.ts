@@ -7,23 +7,27 @@ import { layout } from "./pages";
 // Host/Origin checks as every other page.
 
 const STYLE = `
-  .q-form { display: flex; gap: 8px; }
-  .q-form textarea, .q-sql { flex: 1; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line);
-    background: var(--card); color: var(--text); font: inherit; resize: vertical; }
-  .q-form textarea { min-height: 48px; }
-  .q-sql { width: 100%; box-sizing: border-box; min-height: 160px; font: 12.5px/1.5 ui-monospace, Menlo, monospace; }
-  .q-status { color: var(--muted); font-size: 13px; margin: 12px 0; min-height: 18px; }
-  .q-status.err { color: var(--bad); }
-  .q-note { margin: 0 0 10px; }
-  .q-table { overflow: auto; max-height: 60vh; }
-  .q-table table { font-variant-numeric: tabular-nums; }
+  .q-composer { display: flex; align-items: flex-end; gap: 12px; padding: 7px 7px 7px 24px; border-radius: 28px; background: var(--card); box-shadow: var(--sh-composer, var(--sh-card)); }
+  .q-composer textarea { flex: 1; resize: none; border: 0; background: none; padding: 11px 0; font: inherit; font-size: 16px; line-height: 1.45; min-height: 24px; max-height: 160px; color: var(--ink); }
+  .q-composer textarea:focus { outline: none; }
+  .q-composer .send { width: 44px; height: 44px; border-radius: 50%; background: var(--ink); color: var(--on-ink); border: 0; display: grid; place-items: center; cursor: pointer; flex: none; font-size: 18px; }
+  .q-composer .send:disabled { opacity: .5; cursor: default; }
+  .suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 0; }
+  .suggestions button { border: 0; background: var(--card-ghost); color: var(--ink-2); border-radius: 999px; padding: 7px 14px; cursor: pointer; font: inherit; font-size: 13px; }
+  .suggestions button:hover { background: var(--card); color: var(--ink); }
+  .q-status { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; margin: 14px 4px; min-height: 18px; }
+  .q-status.err { color: var(--bad-ink); }
+  .q-note { margin: 0 0 6px; font-size: 18px; font-weight: 500; letter-spacing: -0.015em; line-height: 1.35; }
+  .q-note:empty { display: none; }
+  .q-table { overflow: auto; max-height: 62vh; }
+  .q-table table { font-variant-numeric: tabular-nums; margin-top: 4px; }
+  .q-table th { position: sticky; top: 0; background: var(--card); }
   .q-table td.num { text-align: right; }
-  .q-actions { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
-  .q-actions button.plain { border: 1px solid var(--line); background: none; color: var(--text); border-radius: 9px; padding: 7px 12px; cursor: pointer; font: inherit; font-size: 14px; }
-  .suggestions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-  .suggestions button { border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 999px; padding: 6px 12px; cursor: pointer; font: inherit; font-size: 13px; }
-  .suggestions button:hover { border-color: var(--brand); }
+  .q-sql { width: 100%; box-sizing: border-box; min-height: 200px; font: 12.5px/1.55 ui-monospace, "SF Mono", Menlo, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px; resize: vertical; }
+  .q-actions { display: flex; gap: 10px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+  #q-result { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 14px; align-items: start; }
   #q-result[hidden] { display: none; }
+  @media (max-width: 900px) { #q-result { grid-template-columns: minmax(0, 1fr); } }
 `;
 
 const SCRIPT = String.raw`
@@ -32,17 +36,17 @@ const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":
 let last = null;
 let timer = null;
 
-function status(text, err) {
+function status(text, err, spin) {
   const el = $("#q-status");
-  el.textContent = text;
+  el.innerHTML = (spin ? '<span class="spinner"></span>' : "") + esc(text);
   el.className = "q-status" + (err ? " err" : "");
 }
 
 function busy(label) {
   const t0 = Date.now();
   clearInterval(timer);
-  status(label);
-  timer = setInterval(() => status(label + " " + Math.round((Date.now() - t0) / 1000) + " s"), 1000);
+  status(label, false, true);
+  timer = setInterval(() => status(label + " " + Math.round((Date.now() - t0) / 1000) + " s", false, true), 1000);
 }
 
 function show(r) {
@@ -108,6 +112,7 @@ function csv() {
 }
 
 $("#q-ask").addEventListener("click", ask);
+$("#q-question").addEventListener("input", (e) => { e.target.style.height = "auto"; e.target.style.height = e.target.scrollHeight + "px"; });
 $("#q-question").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(); } });
 $("#q-rerun").addEventListener("click", rerun);
 $("#q-copy").addEventListener("click", () => navigator.clipboard.writeText($("#q-sql").value));
@@ -127,31 +132,32 @@ const SUGGESTIONS = [
 export function queryPage(): string {
   const body = `
     <style>${STYLE}</style>
-    <h1>Quick query</h1>
-    <p class="lede">Ask for numbers. The AI writes one database query and the app runs it read-only on this Mac. You see the table and the SQL, nothing else. The AI never sees your results.</p>
-    <div class="card">
-      <div class="q-form">
-        <textarea id="q-question" rows="2" placeholder="e.g. average glucose per week for the last 4 weeks"></textarea>
-        <button id="q-ask" class="btn">Run</button>
-      </div>
-      <div class="suggestions">${SUGGESTIONS.map((s) => `<button type="button">${s}</button>`).join("")}</div>
-      <div id="q-status" class="q-status"></div>
+    <div class="page-head">
+      <div><span class="eyebrow">Ask · Quick query</span><h1>Numbers, as a table</h1>
+      <p class="lede">The AI writes one database query and the app runs it read-only on this Mac. You see the table and the SQL, nothing else. The AI never sees your results.</p></div>
+      <a class="action light" href="/agent">Ask in conversation<span class="go">→</span></a>
     </div>
+    <div class="q-composer">
+      <textarea id="q-question" rows="1" placeholder="e.g. average glucose per week for the last 4 weeks" aria-label="Your question"></textarea>
+      <button id="q-ask" class="send" aria-label="Run">↑</button>
+    </div>
+    <div class="suggestions">${SUGGESTIONS.map((s) => `<button type="button">${s}</button>`).join("")}</div>
+    <div id="q-status" class="q-status" role="status"></div>
     <div id="q-result" hidden>
-      <div class="card">
+      <section class="card">
         <p id="q-note" class="q-note"></p>
         <div id="q-table" class="q-table"></div>
-        <div class="q-actions"><button id="q-csv" class="plain" type="button">Download CSV</button></div>
-      </div>
-      <div class="card">
-        <h3 style="margin:0 0 8px">SQL</h3>
-        <textarea id="q-sql" class="q-sql" spellcheck="false"></textarea>
+        <div class="q-actions"><button id="q-csv" class="btn secondary" type="button">Download CSV</button></div>
+      </section>
+      <section class="card soft">
+        <div class="card-label"><span>The SQL</span><span>read-only · 15 s limit</span></div>
+        <textarea id="q-sql" class="q-sql" spellcheck="false" aria-label="SQL"></textarea>
         <div class="q-actions">
-          <button id="q-rerun" class="btn" type="button">Run this SQL</button>
-          <button id="q-copy" class="plain" type="button">Copy</button>
-          <span class="meta" style="margin:0">Edit and run again: no AI involved. Read-only, agent views only, 15 s limit.</span>
+          <button id="q-rerun" class="action" type="button">Run this SQL<span class="go">▶</span></button>
+          <button id="q-copy" class="btn secondary" type="button">Copy</button>
         </div>
-      </div>
+        <p class="meta" style="margin-top:10px">Edit and run again: no AI involved. Agent views only.</p>
+      </section>
     </div>`;
   return layout("Quick query · AyuOS", body, SCRIPT, "/query");
 }

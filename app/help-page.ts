@@ -21,7 +21,7 @@ const SECTIONS = `
   <div class="card help-section" id="wearables">
     <h2 style="margin-top: 0;">1. Connect your Oura, Whoop or Dexcom</h2>
     <ol>
-      <li>On the <a href="/">Home</a> page, find the <strong>Oura</strong>, <strong>Whoop</strong> or <strong>Dexcom CGM</strong> card and click <strong>Connect</strong>.</li>
+      <li>On the <a href="/sources">Sources</a> page, find the <strong>Oura</strong>, <strong>Whoop</strong> or <strong>Dexcom CGM</strong> card and click <strong>Connect</strong>.</li>
       <li>Your web browser opens the Oura, Whoop or Dexcom sign-in page. Log in with the same account you use in their phone app.</li>
       <li>Click <strong>Allow</strong> (or <strong>Accept</strong>) to let AyuOS read your data.</li>
       <li>You're brought back to AyuOS and the card shows <span class="pill ok">Connected</span>.</li>
@@ -34,7 +34,7 @@ const SECTIONS = `
   <div class="card help-section" id="hospital">
     <h2 style="margin-top: 0;">2. Add your hospital</h2>
     <ol>
-      <li>Click <a href="/hospitals"><strong>Hospitals</strong></a> at the top (or <strong>+ Add a hospital</strong> on the Home page).</li>
+      <li>Open <a href="/hospitals"><strong>Sources → Hospital records</strong></a> and click <strong>Add a hospital</strong>.</li>
       <li>Type the name of your health system — for example <em>Stanford</em>, <em>Kaiser</em> or <em>Mayo</em> — and click <strong>Connect</strong> next to it.</li>
       <li>Your hospital's <strong>MyChart</strong> page opens. Log in with your MyChart username and password (the same ones as the MyChart app or website).</li>
       <li>Review what AyuOS is asking to read and click <strong>Allow</strong>.</li>
@@ -47,7 +47,7 @@ const SECTIONS = `
   <div class="card help-section" id="labs">
     <h2 style="margin-top: 0;">3. Add lab report PDFs (optional)</h2>
     <ol>
-      <li>Drag one or more lab report PDFs onto the <strong>Lab reports</strong> card on the Home page (or click it to choose files).</li>
+      <li>Drag one or more lab report PDFs onto the <strong>Lab reports</strong> card on the <a href="/labs">Labs</a> page (or click it to choose files).</li>
       <li>AyuOS reads them on this Mac — even scanned reports — and opens a review page.</li>
       <li>Check each value against the PDF (there's a link to open the original). Fix anything that's wrong, untick rows you don't want, and check the collection date.</li>
       <li>Click <strong>Save reviewed results</strong>. Only values you've confirmed are added to your record.</li>
@@ -62,7 +62,7 @@ const SECTIONS = `
       <li>Tap your <strong>profile picture</strong> in the top-right corner.</li>
       <li>Scroll down and tap <strong>Export All Health Data</strong>, then <strong>Export</strong>. This can take a few minutes.</li>
       <li>Send the file to your Mac — <strong>AirDrop</strong> is easiest, or save it to iCloud Drive.</li>
-      <li>Drag the <code>export.zip</code> file onto the <strong>Apple Health</strong> card on the Home page.</li>
+      <li>Drag the <code>export.zip</code> file onto the <strong>Apple Health</strong> card on the <a href="/sources">Sources</a> page.</li>
     </ol>
     <p class="meta">Apple Health can't be synced automatically yet; repeat this whenever you want to bring it up to date.</p>
   </div>
@@ -73,7 +73,7 @@ const SECTIONS = `
     <ol>
       <li>On your phone, open the <strong>FreeStyle LibreLink</strong> app → menu → <strong>Share</strong> → <strong>Connected Apps</strong> → <strong>LibreLinkUp</strong> → <strong>Connect</strong> → <strong>Add connection</strong>. Enter an email address for AyuOS to log in with.</li>
       <li>Install the <strong>LibreLinkUp</strong> app, create an account with that email, and accept the invitation.</li>
-      <li>On the AyuOS Home page, click <strong>Connect LibreLinkUp</strong> on the <strong>FreeStyle Libre</strong> card and log in with that LibreLinkUp email and password.</li>
+      <li>On the AyuOS <a href="/sources">Sources</a> page, click <strong>Connect LibreLinkUp</strong> on the <strong>FreeStyle Libre</strong> card and log in with that LibreLinkUp email and password.</li>
     </ol>
     <p>New readings arrive every 30 minutes. AyuOS doesn't keep your password.</p>
     <p class="meta">LibreLinkUp only shows the last 12 hours. If this Mac is off or asleep for longer, that stretch is missing until you add it from LibreView (below).</p>
@@ -85,7 +85,7 @@ const SECTIONS = `
     <ol>
       <li>On your Mac, go to <a href="https://www.libreview.com" target="_blank" rel="noopener">libreview.com</a> and sign in with your LibreLink account.</li>
       <li>On the <strong>Glucose History</strong> page, click <strong>Download glucose data</strong> and complete the check. A <code>.csv</code> file is saved to your Downloads folder.</li>
-      <li>On the <strong>FreeStyle Libre</strong> card on the Home page, open <strong>Add older history</strong>, check the time zone matches the one your phone was set to, then drag the file onto the card.</li>
+      <li>On the <strong>FreeStyle Libre</strong> card on the <a href="/sources">Sources</a> page, open <strong>Add older history</strong>, check the time zone matches the one your phone was set to, then drag the file onto the card.</li>
     </ol>
     <p class="meta">Importing a file again, or one that overlaps an earlier one or your LibreLinkUp readings, never creates duplicates. LibreView doesn't record a time zone, so every time in the file is read in the zone you pick. If you travelled to another zone, download each stretch separately (LibreView lets you pick dates) and upload each with its zone.</p>
   </div>
@@ -101,7 +101,7 @@ const SECTIONS = `
       <li>AyuOS starts by itself when you log in to your Mac. You don't need to keep this window open.</li>
       <li>Wearables sync every 30 minutes. If your Mac was asleep or off, AyuOS catches up on everything it missed as soon as you open it again.</li>
       <li>The <strong>Ayu ●</strong> item in your menu bar shows whether syncing is healthy; click it for <strong>Sync now</strong> or to open AyuOS.</li>
-      <li>Problems show up on the Home page — for example a wearable whose login expired and needs <strong>Reconnect</strong>.</li>
+      <li>Problems show up at the top of <a href="/">Today</a> — for example a wearable whose login expired and needs <strong>Reconnect</strong>.</li>
     </ul>
   </div>
 
@@ -127,11 +127,29 @@ const SECTIONS = `
   </div>
 `;
 
+const TOC: Array<[string, string]> = [
+  ["start", "Getting started"],
+  ["wearables", "Oura, Whoop, Dexcom"],
+  ["hospital", "Your hospital"],
+  ["labs", "Lab reports"],
+  ["apple-health", "Apple Health"],
+  ["libre", "FreeStyle Libre"],
+  ["record", "Your health record"],
+  ["background", "In the background"],
+  ["privacy", "Privacy"],
+  ["troubleshooting", "If something goes wrong"]
+];
+
 export function helpPage(): string {
   const body = `
-    <h1>How to use AyuOS</h1>
-    <p class="lede">A step-by-step guide to setting up AyuOS and keeping your health record up to date.</p>
-    ${SECTIONS}
+    <div class="page-head">
+      <div><span class="eyebrow">Help</span><h1>How to use AyuOS</h1>
+      <p class="lede">A step-by-step guide to setting up AyuOS and keeping your health record up to date.</p></div>
+    </div>
+    <div class="help">
+      <nav class="card soft toc" aria-label="On this page">${TOC.map(([id, label]) => `<a href="#${id}">${label}</a>`).join("")}</nav>
+      <div>${SECTIONS}</div>
+    </div>
   `;
   return layout("AyuOS — Help", body, "", "/help");
 }

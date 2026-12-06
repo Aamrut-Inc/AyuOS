@@ -77,7 +77,7 @@ test("a person with no data gets no charts, only what to connect", () => {
   const { shown, locked } = chooseCharts(empty());
   expect(shown).toEqual([]);
   expect(locked.map((l) => l.id)).toEqual(expect.arrayContaining(["glucose_day", "lab_trends", "sleep_trend", "heart_trend"]));
-  expect(renderInsights(empty())).toContain("No charts yet");
+  expect(renderInsights(empty())).toContain("Charts appear once your data does");
 });
 
 test("a CGM wearer sees glucose first; three days is too few for the profile", () => {
