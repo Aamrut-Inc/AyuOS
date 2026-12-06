@@ -1028,13 +1028,16 @@ SELECT
   'wearable'::text                  AS kind,
   p.provider                        AS source,
   CASE p.provider WHEN 'oura' THEN 'Oura' WHEN 'whoop' THEN 'Whoop' WHEN 'dexcom' THEN 'Dexcom' WHEN 'libre' THEN 'FreeStyle Libre' ELSE 'Apple Health' END AS display_name,
-  CASE WHEN p.provider IN ('apple_health', 'libre') THEN 'manual_upload'
+  -- Libre is live when LibreLinkUp is connected, else CSV uploads only.
+  CASE WHEN p.provider = 'apple_health' THEN 'manual_upload'
+       WHEN p.provider = 'libre' THEN coalesce(w.status, 'manual_upload')
        ELSE coalesce(w.status, 'not_connected') END AS status,
   false                             AS sandbox,
   (SELECT max(d.last_ts) FROM agent.v_wearable_daily d WHERE d.source_provider = p.provider AND NOT d.is_sync_time) AS last_data_at,
-  CASE WHEN p.provider IN ('apple_health', 'libre')
-       THEN (SELECT max(s.finished_at) FROM ops.sync_runs s
-             WHERE s.job = CASE p.provider WHEN 'libre' THEN 'libre-upload' ELSE 'apple-health-upload' END AND s.status = 'success')
+  CASE WHEN p.provider = 'apple_health'
+       THEN (SELECT max(s.finished_at) FROM ops.sync_runs s WHERE s.job = 'apple-health-upload' AND s.status = 'success')
+       WHEN p.provider = 'libre'
+       THEN greatest(w.last_synced_at, (SELECT max(s.finished_at) FROM ops.sync_runs s WHERE s.job = 'libre-upload' AND s.status = 'success'))
        ELSE w.last_synced_at END    AS last_sync_at,
   w.last_error,
   NULL::int                         AS item_count

@@ -77,14 +77,22 @@ Same machinery as Oura/Whoop (connect, Keychain credentials, encrypted rotating 
 - Vitals (heart rate, SpO2, respiratory rate, weight, height) from `export_cda.xml`.
 - Glucose from `export.xml` (`HKQuantityTypeIdentifierBloodGlucose`), read as a stream because the file can be gigabytes. Values written by CGM apps (Dexcom, Libre, Stelo, Lingo, Guardian, Eversense, xDrip, Juggluco…, matched on the app name) become `cgm_glucose`, others `blood_glucose`; `context` holds the app name; Apple's `mmol<180.155…>/L` is converted to mg/dL. (FreeStyle Libre: see 3c-2; the LibreLink app often doesn't write to Apple Health.)
 
+### 3c-1. FreeStyle Libre (LibreLinkUp)
+
+Abbott has no public API. AyuOS logs in as a **LibreLinkUp follower** of the user (LibreLink app → Share → Connected Apps → LibreLinkUp), using the unofficial API the LibreLinkUp Android app uses (as in the open-source Nightscout LibreLink Up uploader). Abbott can change it without notice. Code: `extract/libre/linkup.ts` (client, parsing), `linkup-sync.ts` (connection, sync), `linkup-hosts.ts` (allowed hosts); home-page card → `/connect/libre`; job `wearables-libre` every 30 min.
+
+- **Login:** `POST /llu/auth/login` on `api.libreview.io`, which may redirect to `api-<region>.libreview.io`. Headers `product: llu.android`, `version: 4.16.0` (Abbott refuses old versions; bump if logins fail). Data calls send `Authorization: Bearer <ticket>` and `account-id: sha256(user.id)`. The password is not stored; the ticket (months) is encrypted in `ops.wearable_connections` (provider `libre`; `provider_user_id` = followed patientId; region/account id/name as JSON in `scope`) and renewed from every response's `ticket`. 401/403 or a pending terms step → `needs_reconnect`.
+- **Data:** `/llu/connections/{patientId}/graph` (last 12 h of sensor readings + the live value) and `/logbook` (~2 weeks of scans/alarms) → `cgm_glucose`, context `historic` / `current` / `logbook`, `source_device` `LibreLinkUp`. `FactoryTimestamp` (UTC) → `ts`, `Timestamp` (phone local) → `source_local_ts`, both truncated to the minute so a reading that also arrives by CSV is the same row.
+- **Gaps:** nothing older than 12 h is reachable; the sync result records `gapHours` when the Mac was off longer. The LibreView CSV fills history and gaps.
+
 ### 3c-2. FreeStyle Libre (LibreView CSV)
 
-Libre has no public API, and the LibreLink app doesn't write to Apple Health for many users. The LibreView CSV (libreview.com → Glucose History → Download glucose data) dropped on the home page → `extract/libre/parse-csv.ts` + `import.ts` → `timeseries.readings` (source `libre`, `source_device` = Device column). Also `bun run cli/import-libre.ts <file.csv>`.
+Libre has no public API, and the LibreLink app doesn't write to Apple Health for many users. The LibreView CSV (libreview.com → Glucose History → Download glucose data) dropped on the home page → `extract/libre/parse-csv.ts` + `import.ts` → `timeseries.readings` (source `libre`, `source_device` = Device column). Also `bun run cli/import-libre.ts <file.csv> [--zone <IANA zone>]`.
 
 - **Readings:** `cgm_glucose` (context `historic` = automatic every 15 min / 5 on Libre 3, or `scan`; historic wins when both share a minute), `blood_glucose` (reader strip, context `fingerstick`), `blood_ketone` (mmol/L), `insulin_dose` (context fastActing/longActing, as Dexcom), `carbs_intake` (g). Meal/Correction/User Change insulin (a breakdown of the rapid-acting dose) and carb servings are skipped. LO/HI are skipped. Glucose in mmol/L is converted to mg/dL.
-- **Time:** "Device Timestamp" is local wall-clock with no zone. It's converted to UTC in Postgres as the instant `agent.local_ts()` maps back to the same wall-clock time (tz_history, else the current zone), so agent views show the time the device showed.
+- **Time:** "Device Timestamp" is the phone's wall-clock time with no zone, and nothing else knows the phone's zone (`agent.tz_history` comes from Oura/Whoop, which may be set to another zone). The person picks the zone at upload (default: the Mac's; CLI `--zone`), and every time is read in it, DST-aware. The device time is kept in `timeseries.readings.source_local_ts`.
 - **Date order:** MM-DD-YYYY (US) vs DD-MM-YYYY is read off the data (any day > 12); if every row is ambiguous, AM/PM times mean US. English headers only.
-- Re-uploads and overlapping exports are idempotent (readings upsert on metric + ts + source).
+- A re-upload replaces every `libre` row whose `source_local_ts` falls in the new file's span, so overlapping exports, or the same file uploaded with a different zone, leave no duplicates.
 
 ### 3d. Lab report PDFs
 
@@ -132,6 +140,6 @@ Migrations: `load/migrations/*.sql`, idempotent, applied by `bun run migrate` an
 - Hospital records are a manual, one-time pull per login (no background refresh) by design.
 - Wearable app credentials are shared with each teammate, who pastes them into the app (team-only for now); a hosted token broker is the path for outside users. Oura/Whoop developer apps are capped (~10 users) until approved.
 - Oura, Whoop and Dexcom are implemented directly; others (Garmin, Fitbit, …) need their own fetchers and developer registrations.
-- FreeStyle Libre has no public API: only via LibreView CSV uploads (or Apple Health, where the app writes to it). Dexcom data is 1-3 h behind real time (Dexcom's API delay), and a Dexcom user who also uploads Apple Health may have the same CGM values under both `dexcom` and `apple_health`.
+- FreeStyle Libre has no public API: live data comes through LibreLinkUp's unofficial API (can break without notice; only the last 12 h), history through LibreView CSV uploads. Dexcom data is 1-3 h behind real time (Dexcom's API delay), and a Dexcom user who also uploads Apple Health may have the same CGM values under both `dexcom` and `apple_health`.
 - Apple Health is upload-only (automatic sync would need an iPhone app).
 - macOS only.

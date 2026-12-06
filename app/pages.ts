@@ -2,6 +2,7 @@ import type { WearableConnection } from "../load/wearable-connections";
 import { DEXCOM_REGIONS, type DexcomRegion, type WearableProvider } from "../extract/wearables/providers";
 import type { SyncRunSummary } from "../load/sync-runs";
 import { DISK_CRITICAL_BYTES, DISK_WARN_BYTES } from "../shared/disk";
+import { systemTimeZone } from "../agent/context/timezone";
 
 export function escapeHtml(text: string): string {
   return text
@@ -34,6 +35,8 @@ const STYLE = `
   body { margin: 0; background: var(--bg); color: var(--text);
     font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
   a { color: var(--brand); text-decoration: none; }
+  .linklike { background: none; border: 0; padding: 0; margin-left: 8px; color: var(--brand); font: inherit; cursor: pointer; }
+  .linklike:hover { text-decoration: underline; }
   a:hover { text-decoration: underline; }
   main { max-width: 960px; margin: 0 auto; padding: 28px 24px 64px; }
   h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.01em; }
@@ -126,6 +129,7 @@ const LOGO_SVG = `<svg width="32" height="32" viewBox="0 0 64 64" aria-hidden="t
 
 const NAV: Array<[string, string]> = [
   ["/", "Home"],
+  ["/insights", "My charts"],
   ["/record", "My record"],
   ["/agent", "Ask AI"],
   ["/data/ehr", "Hospital records"],
@@ -136,7 +140,7 @@ const NAV: Array<[string, string]> = [
 
 // Home-page file drops: Apple Health export.zip and LibreView CSV.
 const DROPZONE_SCRIPT = `
-  function wireUpload(name, url, describe) {
+  function wireUpload(name, url, describe, addFields) {
     const zone = document.getElementById(name + '-dropzone');
     const input = document.getElementById(name + '-file-input');
     if (!zone || !input) return;
@@ -145,6 +149,7 @@ const DROPZONE_SCRIPT = `
       zone.textContent = 'Uploading ' + file.name + '...';
       const formData = new FormData();
       formData.append('file', file);
+      if (addFields) addFields(formData);
       try {
         const res = await fetch(url, { method: 'POST', body: formData });
         const payload = await res.json();
@@ -172,8 +177,16 @@ const DROPZONE_SCRIPT = `
   }
 
   wireUpload('apple-health', '/upload/apple-health', (p) => 'Stored ' + p.stored + ' reading(s).');
+  const libreZone = document.getElementById('libre-zone');
+  if (libreZone && Intl.supportedValuesOf) {
+    const current = libreZone.value;
+    for (const z of Intl.supportedValuesOf('timeZone')) {
+      if (z !== current) libreZone.add(new Option(z.replaceAll('_', ' '), z));
+    }
+  }
   wireUpload('libre', '/upload/libre', (p) =>
-    'Stored ' + p.stored + ' reading(s)' + (p.first ? ' from ' + p.first.slice(0, 10) + ' to ' + p.last.slice(0, 10) : '') + '.');
+    'Stored ' + p.stored + ' reading(s)' + (p.first ? ' from ' + p.first.slice(0, 10) + ' to ' + p.last.slice(0, 10) : '') + ' (' + p.zone + ' time).',
+    (formData) => { if (libreZone) formData.append('zone', libreZone.value); });
 `;
 
 export function layout(title: string, body: string, script = "", active = ""): string {
@@ -211,6 +224,8 @@ interface LoginPageMeta {
   checklist?: { wearable: boolean; hospital: boolean; labs: boolean };
   // Whether each wearable's client ID/secret has been entered on this Mac.
   wearablesConfigured?: Record<WearableProvider, boolean>;
+  // Whose Libre the LibreLinkUp login follows; null when not connected.
+  libreFollowing?: string | null;
   // Extra source cards (e.g. lab PDF upload) and their client-side script.
   extraCards?: string;
   extraScript?: string;
@@ -224,6 +239,7 @@ const JOB_LABELS: Record<string, string> = {
   "wearables-oura": "Oura",
   "wearables-whoop": "Whoop",
   "wearables-dexcom": "Dexcom",
+  "wearables-libre": "FreeStyle Libre (LibreLinkUp)",
   "apple-health-upload": "Apple Health upload",
   "libre-upload": "FreeStyle Libre upload",
   "lab-pdf-upload": "Lab PDF upload"
@@ -415,14 +431,45 @@ export function loginPage(connections: WearableConnection[], ehrConnected: boole
       ${appleLast ? `<p class="meta" style="margin: 8px 0 0;">Newest reading ${formatWhen(appleLast)} · <a href="/data/wearables?source=apple_health">View data</a></p>` : ""}
     </div>`;
 
-  const libreLast = meta.lastReadingByProvider.get("libre");
+  // FreeStyle Libre: live through LibreLinkUp, history from a LibreView CSV.
+  const libreLast = meta.lastReadingByProvider.get("libre") ?? null;
+  const libreConnection = byProvider.get("libre");
+  let librePill = libreLast ? statusPill("ok", "Imported") : statusPill("off", "Not connected");
+  let libreNote = `<p class="meta">Follow your Libre through <strong>LibreLinkUp</strong> and new readings arrive every 30 minutes. <a href="/help#libre">How?</a></p>`;
+  let libreActions = `<a class="btn" href="/connect/libre">Connect LibreLinkUp</a>`;
+  if (libreConnection) {
+    const following = meta.libreFollowing ? ` · following ${escapeHtml(meta.libreFollowing)}` : "";
+    const lastSync = libreConnection.lastSyncedAt ?? libreConnection.connectedAt;
+    const disconnect = `<form method="post" action="/disconnect/libre" style="display: inline;"><button class="linklike" type="submit">Disconnect</button></form>`;
+    if (libreConnection.status === "needs_reconnect") {
+      librePill = statusPill("bad", "Needs reconnecting");
+      libreNote = `<p class="warning">The LibreLinkUp login expired or was revoked, so new readings can't be fetched. Reconnect to fix it.</p>`;
+      libreActions = `<a class="btn" href="/connect/libre">Reconnect LibreLinkUp</a> ${disconnect}`;
+    } else if (Date.now() - new Date(lastSync).getTime() > PROVIDER_STALE_MS) {
+      librePill = statusPill("warn", "Not syncing");
+      libreNote = `<p class="warning">No successful sync since ${formatWhen(lastSync)}${
+        libreConnection.lastError ? ` — ${escapeHtml(libreConnection.lastError.slice(0, 160))}` : ""
+      }</p>`;
+      libreActions = `<a class="btn secondary" href="/connect/libre">Reconnect</a> ${disconnect}`;
+    } else {
+      librePill = statusPill("ok", "Connected");
+      libreNote = `<p class="meta">Synced ${formatWhen(lastSync)} · newest reading ${formatWhen(libreLast)}${following}</p>`;
+      libreActions = `<a class="btn secondary" href="/data/wearables?source=libre">View data</a> ${disconnect}`;
+    }
+  }
   const libreCard = `
     <div class="card">
-      <div class="card-head"><div class="icon">🩸</div><h3>FreeStyle Libre</h3>${libreLast ? statusPill("ok", "Imported") : statusPill("off", "Optional")}</div>
-      <p class="meta">Download your glucose data as a CSV from <strong>LibreView</strong> and drop it here. <a href="/help#libre">How?</a></p>
-      <div class="dropzone" id="libre-dropzone">Drop the LibreView .csv here, or click to choose</div>
-      <input type="file" id="libre-file-input" accept=".csv,text/csv" style="display:none;">
-      ${libreLast ? `<p class="meta" style="margin: 8px 0 0;">Newest reading ${formatWhen(libreLast)} · <a href="/data/wearables?source=libre">View data</a></p>` : ""}
+      <div class="card-head"><div class="icon">🩸</div><h3>FreeStyle Libre</h3>${librePill}</div>
+      ${libreNote}
+      <div class="card-actions">${libreActions}</div>
+      <details style="margin-top: 12px;">
+        <summary class="meta">Add older history from a LibreView download</summary>
+        <p class="meta">LibreLinkUp only reaches back 12 hours. For anything older, or a stretch when this Mac was off, download a CSV from LibreView and drop it here. <a href="/help#libre-history">How?</a></p>
+        <p class="meta" style="margin: 0 0 8px;"><label for="libre-zone">Time zone your phone was set to:</label>
+          <select id="libre-zone"><option value="${escapeHtml(systemTimeZone())}" selected>${escapeHtml(systemTimeZone().replaceAll("_", " "))}</option></select></p>
+        <div class="dropzone" id="libre-dropzone">Drop the LibreView .csv here, or click to choose</div>
+        <input type="file" id="libre-file-input" accept=".csv,text/csv" style="display:none;">
+      </details>
     </div>`;
 
   const body = `
@@ -458,6 +505,48 @@ export function loginPage(connections: WearableConnection[], ehrConnected: boole
 
 // Where a teammate pastes the Oura/Whoop app credentials the AyuOS team gave
 // them. Saved to this Mac's Keychain; blank fields keep what's saved.
+// LibreLinkUp login: email and password of the follower account. The
+// password goes straight to LibreLinkUp and is never stored.
+export function linkUpConnectPage(
+  error: string | null = null,
+  email = "",
+  choose: { id: string; patients: Array<{ patientId: string; name: string }> } | null = null
+): string {
+  const form = choose
+    ? `
+    <form method="post" action="/connect/libre" class="card">
+      <h3 style="margin-top: 0;">Whose readings should AyuOS keep?</h3>
+      <p class="meta">This LibreLinkUp account follows more than one person. AyuOS keeps one person's readings: pick yours.</p>
+      <input type="hidden" name="pending" value="${escapeHtml(choose.id)}">
+      ${choose.patients
+        .map((p, i) => `<label style="display: block; margin: 6px 0;"><input type="radio" name="patient" value="${escapeHtml(p.patientId)}"${i === 0 ? " checked" : ""}> ${escapeHtml(p.name)}</label>`)
+        .join("")}
+      <p style="margin-top: 12px;"><button class="btn" type="submit">Connect</button> &nbsp; <a href="/">Cancel</a></p>
+    </form>`
+    : `
+    <form method="post" action="/connect/libre" class="card">
+      <h3 style="margin-top: 0;">Log in with LibreLinkUp</h3>
+      <label>LibreLinkUp email<br><input name="email" type="email" autocomplete="username" value="${escapeHtml(email)}" style="width: 100%;" required></label>
+      <label style="display: block; margin-top: 8px;">Password<br><input name="password" type="password" autocomplete="current-password" style="width: 100%;" required></label>
+      <p style="margin-top: 12px;"><button class="btn" type="submit">Connect</button> &nbsp; <a href="/">Cancel</a></p>
+      <p class="meta">The password is sent to LibreLinkUp to log in and isn't saved. AyuOS keeps only the login LibreLinkUp gives back, in this Mac's database, encrypted.</p>
+    </form>`;
+  const body = `
+    <h1>Connect FreeStyle Libre</h1>
+    <p class="lede">AyuOS follows your Libre the way a family member would, through Abbott's LibreLinkUp app. New readings arrive every 30 minutes.</p>
+    ${error ? `<div class="alert bad">${escapeHtml(error)}</div>` : ""}
+    ${form}
+    <div class="card">
+      <h3 style="margin-top: 0;">Not set up yet? (about 5 minutes, once)</h3>
+      <ol>
+        <li>On your phone, open the <strong>FreeStyle LibreLink</strong> app → menu → <strong>Share</strong> → <strong>Connected Apps</strong> → <strong>LibreLinkUp</strong> → <strong>Connect</strong> → <strong>Add connection</strong>, and enter an email address for AyuOS to log in with.</li>
+        <li>Install the <strong>LibreLinkUp</strong> app, create an account with that email, and accept the invitation.</li>
+        <li>Come back here and log in with that LibreLinkUp email and password.</li>
+      </ol>
+    </div>`;
+  return layout("AyuOS — Connect FreeStyle Libre", body);
+}
+
 export function wearableSetupPage(
   configured: Record<WearableProvider, boolean>,
   then: string | null,

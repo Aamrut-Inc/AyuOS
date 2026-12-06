@@ -21,6 +21,9 @@ import { WearableConnectionStore } from "../load/wearable-connections";
 import { newLoginState, startWearableCallbackServer } from "./wearable-callback";
 import { parseVitalsFromZip } from "../extract/apple-health/parse-vitals";
 import { importLibreCsv } from "../extract/libre/import";
+import { LinkUpError, linkUpLogin, linkUpPatients, type LinkUpPatient, type LinkUpSession } from "../extract/libre/linkup";
+import { linkUpFollowingName, removeLinkUpConnection, saveLinkUpConnection, syncLinkUp } from "../extract/libre/linkup-sync";
+import { isValidTimeZone, systemTimeZone } from "../agent/context/timezone";
 import { TimeseriesStore } from "../load/timeseries";
 import { loadProviderConfig, type Hospital } from "../extract/ehr/config";
 import { checkClientKnown } from "../extract/ehr/auth/check-client";
@@ -38,9 +41,10 @@ import { SyncRunStore } from "../load/sync-runs";
 import { RawFhirStore } from "../load/raw-store";
 import { AttachmentStore } from "../load/attachment-store";
 import { runTransform } from "../transform/run";
-import { loginPage, wearablesDataPage, ehrDataPage, wearableConnectErrorPage, wearableSetupPage } from "./pages";
+import { loginPage, wearablesDataPage, ehrDataPage, wearableConnectErrorPage, wearableSetupPage, linkUpConnectPage } from "./pages";
 import { Scheduler } from "./scheduler";
 import { recordPage } from "./record";
+import { insightsPage } from "./insights/page";
 import { helpPage } from "./help-page";
 import { importLabPdf, reparseLabPdf } from "./lab-import";
 import { warmPdfReader } from "../extract/lab-pdf/pdf-text";
@@ -117,7 +121,24 @@ function wearableJob(provider: WearableProvider) {
   };
 }
 
-const scheduler = new Scheduler(loadPostgresConfig(), [...WEARABLE_PROVIDERS.map(wearableJob), agentNightlyJob]);
+// FreeStyle Libre through LibreLinkUp: its /graph only reaches 12 hours
+// back, so it runs on the same 30-minute schedule as the others.
+const libreLinkUpJob = {
+  name: "wearables-libre",
+  intervalMs: WEARABLE_SYNC_INTERVAL_MS,
+  run: async () => {
+    const result = await syncLinkUp(loadPostgresConfig(), userId);
+    if (!result.skipped) await agentAfterWearableSync();
+    return result;
+  }
+};
+
+const scheduler = new Scheduler(loadPostgresConfig(), [...WEARABLE_PROVIDERS.map(wearableJob), libreLinkUpJob, agentNightlyJob]);
+
+// A LibreLinkUp login that follows several people waits here, for at most
+// ten minutes, while the person picks whose readings to sync.
+const pendingLinkUp = new Map<string, { session: LinkUpSession; patients: LinkUpPatient[]; at: number }>();
+const LINKUP_PENDING_MS = 10 * 60 * 1000;
 
 // One-off, user-triggered work (EHR import, Apple Health upload) is logged to
 // the same run history as scheduled jobs so the status panel covers both.
@@ -240,6 +261,7 @@ Bun.serve({
           syncing: url.searchParams.get("syncing") === "1",
           hospitalsCard: hospitalsCard(hospitalConnections),
           wearablesConfigured: wearablesConfigured(),
+          libreFollowing: await linkUpFollowingName(loadPostgresConfig()),
           checklist: {
             wearable: connections.some((c) => c.status === "active"),
             hospital: hospitalConnections.some((c) => c.lastImportStatus === "success"),
@@ -249,6 +271,67 @@ Bun.serve({
           extraScript: LAB_DROPZONE_SCRIPT
         })
       );
+    }
+
+    if (url.pathname === "/connect/libre" && req.method === "GET") {
+      return html(linkUpConnectPage());
+    }
+
+    if (url.pathname === "/connect/libre" && req.method === "POST") {
+      const form = await req.formData();
+      const finish = async (session: LinkUpSession, patient: LinkUpPatient) => {
+        const sql = new SQL(loadPostgresConfig().connectionString);
+        try {
+          await saveLinkUpConnection(sql, session, patient);
+        } finally {
+          await sql.close();
+        }
+        void scheduler.runNow("wearables-libre", "connect");
+        return Response.redirect(`http://127.0.0.1:${PORT}/?syncing=1`, 303);
+      };
+
+      // Second step: the person picked whose readings to follow.
+      const pendingId = String(form.get("pending") ?? "");
+      if (pendingId) {
+        const pending = pendingLinkUp.get(pendingId);
+        pendingLinkUp.delete(pendingId);
+        const patient = pending?.patients.find((p) => p.patientId === String(form.get("patient") ?? ""));
+        if (!pending || Date.now() - pending.at > LINKUP_PENDING_MS || !patient) {
+          return html(linkUpConnectPage("That took too long or the choice was lost — please log in again."));
+        }
+        return finish(pending.session, patient);
+      }
+
+      const email = String(form.get("email") ?? "").trim();
+      const password = String(form.get("password") ?? "");
+      if (!email || !password) return html(linkUpConnectPage("Enter the LibreLinkUp email and password.", email));
+      try {
+        const session = await linkUpLogin(email, password);
+        const { patients, renewed } = await linkUpPatients(session);
+        const current = renewed ?? session;
+        if (patients.length === 0) {
+          return html(linkUpConnectPage("This LibreLinkUp account isn't following anyone yet. Share your Libre with it from the LibreLink app first (steps below), accept the invitation in the LibreLinkUp app, then try again.", email));
+        }
+        if (patients.length === 1) return finish(current, patients[0]);
+        for (const [id, p] of pendingLinkUp) if (Date.now() - p.at > LINKUP_PENDING_MS) pendingLinkUp.delete(id);
+        const id = crypto.randomUUID();
+        pendingLinkUp.set(id, { session: current, patients, at: Date.now() });
+        return html(linkUpConnectPage(null, email, { id, patients }));
+      } catch (error) {
+        console.error("LibreLinkUp connect failed:", error instanceof Error ? error.message : error);
+        const message = error instanceof LinkUpError ? error.message : "Couldn't reach LibreLinkUp. Check the internet connection and try again.";
+        return html(linkUpConnectPage(message, email));
+      }
+    }
+
+    if (url.pathname === "/disconnect/libre" && req.method === "POST") {
+      const sql = new SQL(loadPostgresConfig().connectionString);
+      try {
+        await removeLinkUpConnection(sql);
+      } finally {
+        await sql.close();
+      }
+      return Response.redirect(`http://127.0.0.1:${PORT}/`, 303);
     }
 
     const connectMatch = url.pathname.match(/^\/connect\/([a-z]+)$/);
@@ -312,6 +395,7 @@ Bun.serve({
 
     if (url.pathname === "/sync/now" && req.method === "POST") {
       for (const provider of WEARABLE_PROVIDERS) void scheduler.runNow(`wearables-${provider}`, "manual");
+      void scheduler.runNow("wearables-libre", "manual");
       return Response.redirect(`http://127.0.0.1:${PORT}/?syncing=1`, 303);
     }
 
@@ -461,8 +545,11 @@ Bun.serve({
           return new Response(JSON.stringify({ error: "No file uploaded" }), { status: 400, headers: { "content-type": "application/json" } });
         }
         const text = await file.text();
+        // The zone the phone was set to; the page defaults it to the Mac's.
+        const chosen = String(formData.get("zone") ?? "");
+        const zone = isValidTimeZone(chosen) ? chosen : systemTimeZone();
         const result = await recordRun("libre-upload", "manual", async () => {
-          const imported = await importLibreCsv(text, userId, loadPostgresConfig());
+          const imported = await importLibreCsv(text, userId, loadPostgresConfig(), zone);
           await agentAfterWearableSync();
           return imported;
         });
@@ -482,6 +569,10 @@ Bun.serve({
 
     if (url.pathname === "/record") {
       return html(await recordPage(loadPostgresConfig(), userId));
+    }
+
+    if (url.pathname === "/insights") {
+      return html(await insightsPage(loadPostgresConfig()));
     }
 
     const attachmentMatch = url.pathname.match(/^\/attachments\/(\d+)$/);

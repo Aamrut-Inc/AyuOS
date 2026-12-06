@@ -12,7 +12,7 @@ const SECTIONS = `
       <li><a href="#hospital">Add your hospital</a> (any US health system that uses MyChart)</li>
       <li><a href="#labs">Add lab report PDFs</a> (optional)</li>
       <li><a href="#apple-health">Import Apple Health</a> (optional)</li>
-      <li><a href="#libre">Import FreeStyle Libre</a> (optional)</li>
+      <li><a href="#libre">Connect FreeStyle Libre</a> (optional)</li>
       <li><a href="#record">Open your health record</a></li>
     </ol>
     <p class="meta">After that you don't need to do anything — AyuOS keeps your data up to date on its own.</p>
@@ -28,7 +28,7 @@ const SECTIONS = `
     </ol>
     <p>Your full history downloads in the background — a few minutes, longer if you've worn the device for years. After that, new data arrives every 30 minutes.</p>
     <p class="meta">The first time, AyuOS asks for the Oura/Whoop/Dexcom app credentials (a client ID and secret from the AyuOS team). Paste them in once; they're saved in this Mac's Keychain. For Dexcom, also pick the region your Dexcom account is in. To change them later, open <a href="/setup/wearables">Set up your devices</a>.</p>
-    <p class="meta"><strong>Dexcom:</strong> glucose reaches AyuOS 1 hour (US) to 3 hours (elsewhere) after the phone uploads it, so the newest readings show up a little late. <strong>FreeStyle Libre</strong> has no direct connection; import a LibreView download instead (<a href="#libre">see below</a>).</p>
+    <p class="meta"><strong>Dexcom:</strong> glucose reaches AyuOS 1 hour (US) to 3 hours (elsewhere) after the phone uploads it, so the newest readings show up a little late. <strong>FreeStyle Libre</strong> connects through LibreLinkUp instead (<a href="#libre">see below</a>).</p>
   </div>
 
   <div class="card help-section" id="hospital">
@@ -68,14 +68,26 @@ const SECTIONS = `
   </div>
 
   <div class="card help-section" id="libre">
-    <h2 style="margin-top: 0;">Import FreeStyle Libre (optional)</h2>
-    <p>The Libre app keeps your readings in <strong>LibreView</strong>, Abbott's website. Download them from there:</p>
+    <h2 style="margin-top: 0;">Connect FreeStyle Libre (optional)</h2>
+    <p>Abbott has no direct connection for apps like AyuOS, so AyuOS follows your Libre the way a family member would, through Abbott's <strong>LibreLinkUp</strong> app. Set it up once:</p>
+    <ol>
+      <li>On your phone, open the <strong>FreeStyle LibreLink</strong> app → menu → <strong>Share</strong> → <strong>Connected Apps</strong> → <strong>LibreLinkUp</strong> → <strong>Connect</strong> → <strong>Add connection</strong>. Enter an email address for AyuOS to log in with.</li>
+      <li>Install the <strong>LibreLinkUp</strong> app, create an account with that email, and accept the invitation.</li>
+      <li>On the AyuOS Home page, click <strong>Connect LibreLinkUp</strong> on the <strong>FreeStyle Libre</strong> card and log in with that LibreLinkUp email and password.</li>
+    </ol>
+    <p>New readings arrive every 30 minutes. AyuOS doesn't keep your password.</p>
+    <p class="meta">LibreLinkUp only shows the last 12 hours. If this Mac is off or asleep for longer, that stretch is missing until you add it from LibreView (below).</p>
+  </div>
+
+  <div class="card help-section" id="libre-history">
+    <h2 style="margin-top: 0;">Add older Libre history (optional)</h2>
+    <p>For readings from before you connected, or a gap while this Mac was off, download them from <strong>LibreView</strong>, Abbott's website:</p>
     <ol>
       <li>On your Mac, go to <a href="https://www.libreview.com" target="_blank" rel="noopener">libreview.com</a> and sign in with your LibreLink account.</li>
       <li>On the <strong>Glucose History</strong> page, click <strong>Download glucose data</strong> and complete the check. A <code>.csv</code> file is saved to your Downloads folder.</li>
-      <li>Drag that file onto the <strong>FreeStyle Libre</strong> card on the Home page.</li>
+      <li>On the <strong>FreeStyle Libre</strong> card on the Home page, open <strong>Add older history</strong>, check the time zone matches the one your phone was set to, then drag the file onto the card.</li>
     </ol>
-    <p class="meta">Repeat this whenever you want to bring it up to date — importing a file again, or one that overlaps an earlier one, never creates duplicates. LibreView times have no time zone, so they're read in the zone you were in at the time (from your Oura/Whoop history, otherwise this Mac's zone).</p>
+    <p class="meta">Importing a file again, or one that overlaps an earlier one or your LibreLinkUp readings, never creates duplicates. LibreView doesn't record a time zone, so every time in the file is read in the zone you pick. If you travelled to another zone, download each stretch separately (LibreView lets you pick dates) and upload each with its zone.</p>
   </div>
 
   <div class="card help-section" id="record">

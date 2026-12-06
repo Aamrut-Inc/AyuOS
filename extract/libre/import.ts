@@ -1,70 +1,36 @@
 import { SQL } from "bun";
 import type { PostgresConfig } from "../../load/config";
 import { TimeseriesStore } from "../../load/timeseries";
-import { recordSystemZone } from "../../agent/jobs/tz-history";
+import { isValidTimeZone } from "../../agent/context/timezone";
 import type { WearableReading } from "../wearables/readings";
 import { parseLibreCsv, type DateOrder } from "./parse-csv";
 
 export const LIBRE_PROVIDER = "libre";
 
-// LibreView times are local wall-clock with no zone. Each is placed at the
-// instant that agent.local_ts() — which every agent view uses to show times —
-// turns back into the same wall-clock time, so a reading taken at 08:00 shows
-// as 08:00 even on days spent in another zone (agent.tz_history, built from
-// Oura/Whoop offsets).
-//
-// Found by iterating guess += wanted - local_ts(guess): each step tries
-// wanted minus the offset in force at the last guess. Usually one step; a
-// time near a zone change can land in the other zone's interval and needs
-// more. A time no instant maps to (skipped by an eastward flight or a DST
-// jump) gets the latest instant tried, i.e. the offset from before the jump:
-// the device was still showing the old zone's time.
-const MAX_STEPS = 6;
-const wallMs = (local: string) => Date.parse(`${local.replace(" ", "T")}Z`);
-
-export async function localTimesToUtc(sql: SQL, localTimes: string[]): Promise<Map<string, string>> {
+// LibreView times are the phone's/reader's wall-clock time with no zone, and
+// nothing else in AyuOS knows the phone's zone: agent.tz_history is built
+// from Oura/Whoop, which people often leave set to a different zone. So the
+// person names the zone at upload (defaulting to this Mac's) and every time
+// in the file is read in it, DST included. A wall-clock time skipped by a DST
+// jump is read with the offset from before the jump (Postgres' rule).
+export async function localTimesToUtc(sql: SQL, localTimes: string[], zone: string): Promise<Map<string, string>> {
+  if (!isValidTimeZone(zone)) throw new Error(`Unknown time zone: ${zone}`);
   const unique = [...new Set(localTimes)];
   const result = new Map<string, string>();
   if (unique.length === 0) return result;
-  // Without a recorded zone, agent.current_tz() is UTC; record the Mac's
-  // (a zone the person chose in Settings is kept).
-  await recordSystemZone(sql);
-
-  const wanted = unique.map(wallMs);
-  const guess = [...wanted]; // step 0: as if UTC, only to read the offset there
-  const found: Array<number | null> = wanted.map(() => null);
-  const tried: number[][] = wanted.map(() => []);
-  let open = unique.map((_, i) => i);
-  for (let step = 0; step < MAX_STEPS && open.length; step++) {
-    const instants = open.map((i) => new Date(guess[i]).toISOString());
-    const rows = await sql`
-      SELECT agent.local_ts(t::timestamptz)::text AS wall
-      FROM jsonb_array_elements_text(${JSON.stringify(instants)}::text::jsonb) WITH ORDINALITY AS x(t, n)
-      ORDER BY n
-    `;
-    const next: number[] = [];
-    open.forEach((i, k) => {
-      const diff = wanted[i] - wallMs(rows[k].wall);
-      if (diff === 0) {
-        found[i] = guess[i];
-        return;
-      }
-      guess[i] += diff;
-      tried[i].push(guess[i]);
-      next.push(i);
-    });
-    open = next;
-  }
-  unique.forEach((local, i) => result.set(local, new Date(found[i] ?? Math.max(...tried[i])).toISOString()));
+  const rows = await sql`
+    SELECT l AS local, l::timestamp AT TIME ZONE ${zone} AS utc
+    FROM jsonb_array_elements_text(${JSON.stringify(unique)}::text::jsonb) AS l
+  `;
+  for (const row of rows) result.set(row.local, new Date(row.utc).toISOString());
   return result;
 }
 
 // A LibreView export holds everything the account has between its first and
 // last row, so it replaces what earlier uploads stored for that span of
-// device time. Matching on device time, not ts, matters: ts depends on
-// agent.tz_history, which is rebuilt as wearable data arrives, so the same
-// CSV row uploaded twice can land on a different instant. Runs after the new
-// rows are in, so a failure can leave a duplicate but never lose a reading.
+// device time. Matching on device time, not ts, matters: the same CSV row
+// uploaded again with a different zone lands on a different instant. Runs
+// after the new rows are in, so a failure can leave a duplicate but never lose a reading.
 async function dropReplacedReadings(config: PostgresConfig, userId: string, readings: WearableReading[], first: string, last: string): Promise<void> {
   const keep = readings.map((r) => ({ m: r.metricType, t: r.ts }));
   const sql = new SQL(config.connectionString);
@@ -95,9 +61,10 @@ export interface LibreImportResult {
   last: string | null;
   dateOrder: DateOrder | null;
   badTimestamps: number;
+  zone: string;
 }
 
-export async function importLibreCsv(text: string, userId: string, config: PostgresConfig): Promise<LibreImportResult> {
+export async function importLibreCsv(text: string, userId: string, config: PostgresConfig, zone: string): Promise<LibreImportResult> {
   const parsed = parseLibreCsv(text);
   if (parsed.readings.length === 0) {
     throw new Error("No readings found in this LibreView export.");
@@ -106,7 +73,7 @@ export async function importLibreCsv(text: string, userId: string, config: Postg
   const sql = new SQL(config.connectionString);
   let utc: Map<string, string>;
   try {
-    utc = await localTimesToUtc(sql, parsed.readings.map((r) => r.localTime));
+    utc = await localTimesToUtc(sql, parsed.readings.map((r) => r.localTime), zone);
   } finally {
     await sql.close();
   }
@@ -140,6 +107,7 @@ export async function importLibreCsv(text: string, userId: string, config: Postg
     first: sorted[0] ?? null,
     last: sorted.at(-1) ?? null,
     dateOrder: parsed.dateOrder,
-    badTimestamps: parsed.badTimestamps
+    badTimestamps: parsed.badTimestamps,
+    zone
   };
 }

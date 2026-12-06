@@ -1,9 +1,12 @@
 import { PROVIDERS } from "../providers";
+import { LINKUP_HOSTS } from "../../libre/linkup-hosts";
 
-// Wearable code may only talk to the providers' own API and token hosts.
-const ALLOWED_HOSTS = new Set(
-  Object.values(PROVIDERS).flatMap((p) => p.hosts ?? [new URL(p.apiBase).hostname, new URL(p.tokenUrl).hostname])
-);
+// Wearable code may only talk to the providers' own API and token hosts
+// (and LibreLinkUp's, which has no OAuth provider entry).
+const ALLOWED_HOSTS = new Set([
+  ...Object.values(PROVIDERS).flatMap((p) => p.hosts ?? [new URL(p.apiBase).hostname, new URL(p.tokenUrl).hostname]),
+  ...LINKUP_HOSTS
+]);
 
 export function assertAllowedOutgoingUrl(url: string): void {
   const host = new URL(url).hostname;
