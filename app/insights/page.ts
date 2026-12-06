@@ -1,6 +1,6 @@
 import { SQL } from "bun";
 import type { PostgresConfig } from "../../load/config";
-import { escapeHtml, layout } from "../pages";
+import { escapeHtml, icon, layout } from "../pages";
 import { CHART_TITLES, chooseCharts, overlapDays, primaryProvider, providerName, type ChartId } from "./choose";
 import { loadInsightsData, type InsightsData } from "./data";
 import { computeMilestones } from "./milestones";
@@ -31,11 +31,10 @@ const C = {
 const PROVIDER_COLOR: Record<string, string> = { oura: C.brand, whoop: C.second };
 
 const STYLE = `<style>
-  :root { --c2: #5b6ee1; --g-in: #1a9e6e; --g-band: rgba(26,158,110,.10); --g-low: #e0673a; --g-vlow: #b3261e;
-    --g-high: #e8b23a; --g-vhigh: #c98a12; --cal0: #e9eeed; --cal1: #c6e8de; --cal2: #8fd1bd; --cal3: #3fae8f; --cal4: #1f7f68; }
+  :root { --c2: var(--grad-b); --g-in: var(--grad-a); --g-band: color-mix(in oklch, var(--brand) 9%, transparent); --g-low: var(--g-low-a); --g-vlow: var(--g-vlow-a);
+    --cal0: oklch(0.95 0.008 260); --cal1: oklch(0.9 0.04 272); --cal2: var(--brand-mid); --cal3: oklch(0.72 0.12 272); --cal4: var(--brand); }
   @media (prefers-color-scheme: dark) {
-    :root { --c2: #8c9bff; --g-in: #4cc79a; --g-band: rgba(76,199,154,.12); --g-low: #f08a5d; --g-vlow: #f2756d;
-      --g-high: #e3b341; --g-vhigh: #d39a2a; --cal0: #242d2b; --cal1: #1d4a3f; --cal2: #23705d; --cal3: #2f9c80; --cal4: #4cc7a4; }
+    :root { --cal0: oklch(0.3 0.01 260); --cal1: oklch(0.36 0.05 272); --cal2: oklch(0.45 0.08 272); --cal3: oklch(0.58 0.12 272); --cal4: var(--brand); }
   }
   .chart { width: 100%; height: auto; display: block; overflow: visible; }
   .chart text { font-size: 11px; fill: var(--muted); }
@@ -48,34 +47,32 @@ const STYLE = `<style>
   .chart.cal { max-width: 460px; }
   .chart.cal .callab { font-size: 9px; }
   .chart .lvl-none { fill: transparent; stroke: var(--line); }
-  .chart .lvl0 { fill: var(--cal0); } .chart .lvl1 { fill: var(--cal1); } .chart .lvl2 { fill: var(--cal2); }
+  .chart .lvl0 { fill: var(--cal0); }
+  .chart rect[class^="lvl"] { rx: 4px; } .chart .lvl1 { fill: var(--cal1); } .chart .lvl2 { fill: var(--cal2); }
   .chart .lvl3 { fill: var(--cal3); } .chart .lvl4 { fill: var(--cal4); }
   .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--muted); margin: 6px 0 2px; }
   .legend .sw { display: inline-block; vertical-align: middle; margin-right: 6px; }
   .legend .sw.line { width: 16px; height: 3px; border-radius: 2px; }
   .legend .sw.dot { width: 8px; height: 8px; border-radius: 50%; }
   .legend .sw.box { width: 12px; height: 10px; border-radius: 2px; }
-  .why { color: var(--muted); font-size: 13px; margin: 2px 0 12px; }
+  .why { color: var(--muted); font-size: 13px; margin: 3px 0 16px; }
+  .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .charts > .card { margin: 0; padding: 22px 24px; }
+  .charts > .card.wide { grid-column: span 2; }
+  .charts .card h2 { font-size: 18px; font-weight: 500; letter-spacing: -0.02em; margin: 0; }
+  .locks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
+  @media (max-width: 900px) { .charts, .locks { grid-template-columns: minmax(0, 1fr); } .charts > .card.wide { grid-column: auto; } }
   .caption { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
   .stats { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 4px 0 14px; }
-  .stat .v { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+  .stat .v { font-size: 28px; font-weight: 500; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
   .stat .k { color: var(--muted); font-size: 12px; }
-  .stack { display: flex; height: 16px; border-radius: 6px; overflow: hidden; margin: 6px 0 4px; }
-  .stack span { display: block; min-width: 2px; }
+  .tirbar { display: flex; height: 16px; border-radius: 999px; overflow: hidden; margin: 6px 0 4px; }
+  .tirbar span { display: block; min-width: 2px; }
   .tir-legend { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 4px 12px; font-size: 12px; color: var(--muted); }
   .tir-legend b { color: var(--text); }
   .labs { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 18px; }
   .labs h4 { font-size: 13px; margin: 0; }
   .labs .meta { margin: 0 0 4px; }
-  .wins { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin-bottom: 22px; }
-  .win { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; box-shadow: var(--shadow); }
-  .win .i { font-size: 22px; }
-  .win .t { font-weight: 650; margin-top: 4px; line-height: 1.3; }
-  .win .d { color: var(--muted); font-size: 12px; margin-top: 4px; }
-  .locked .row { padding: 10px 0; border-top: 1px solid var(--line); justify-content: flex-start; }
-  .locked .row:first-of-type { border-top: 0; }
-  .locked .lock { font-size: 16px; opacity: .6; }
-  .locked .meta { margin: 0; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
   @media (max-width: 720px) { .two { grid-template-columns: 1fr; } }
   .two h4 { font-size: 13px; margin: 0 0 2px; }
@@ -439,6 +436,9 @@ function deviceCompare(data: InsightsData): string {
 
 // ---------------------------------------------------------------- page
 
+// Charts that need the full width.
+const WIDE = new Set<ChartId>(["lab_trends"]);
+
 const RENDER: Record<ChartId, (d: InsightsData) => string> = {
   glucose_day: glucoseDay,
   glucose_profile: glucoseProfile,
@@ -454,10 +454,6 @@ export function renderInsights(data: InsightsData): string {
   const { shown, locked } = chooseCharts(data);
   const wins = computeMilestones(data);
 
-  const winsHtml = wins.length
-    ? `<div class="wins">${wins.map((w) => `<div class="win"><div class="i">${w.icon}</div><div class="t">${e(w.title)}</div><div class="d">${e(w.detail)}</div></div>`).join("")}</div>`
-    : "";
-
   const cards = shown.map((pick) => {
     let body: string;
     try {
@@ -467,24 +463,37 @@ export function renderInsights(data: InsightsData): string {
       console.error(`insights: ${pick.id} failed`, err);
       body = `<p class="meta">This chart couldn't be drawn. The rest of the page is fine.</p>`;
     }
-    return `<section class="card" id="${pick.id}"><h2 style="margin:0">${e(CHART_TITLES[pick.id])}</h2><p class="why">${e(pick.reason)}</p>${body}</section>`;
+    return `<section class="card${WIDE.has(pick.id) ? " wide" : ""}" id="${pick.id}"><h2>${e(CHART_TITLES[pick.id])}</h2><p class="why">${e(pick.reason)}</p>${body}</section>`;
   });
 
   const lockedHtml = locked.length
-    ? `<h2>Unlock more charts</h2><div class="card locked">${locked
-        .map((l) => `<div class="row"><span class="lock">🔒</span><div><h3>${e(l.title)}</h3><p class="meta">${e(l.unlock)}</p></div></div>`)
+    ? `<div class="locks">${locked
+        .map((l) => `<div class="locked"><span class="icon">${icon("lock")}</span><div><div class="t">${e(l.title)}</div><div class="s">${e(l.unlock)}</div></div></div>`)
         .join("")}</div>`
     : "";
 
-  const empty = shown.length === 0
-    ? `<div class="card"><h3>No charts yet</h3><p class="meta">Connect a wearable, a CGM or a hospital on the <a href="/">Home</a> page, and your charts will appear here.</p></div>`
-    : "";
+  if (shown.length === 0) {
+    return layout(
+      "Charts · AyuOS",
+      `${STYLE}<div class="page-head"><div><span class="eyebrow">Charts are picked from the data you have</span><h1>Charts appear once your data does</h1>
+      <p class="lede">Connect a wearable, a glucose sensor or a hospital, and the charts that fit your data show up here.</p></div>
+      <a class="action" href="/">Back to Today<span class="go">→</span></a></div>${lockedHtml}`,
+      "",
+      "/insights"
+    );
+  }
 
+  // The best milestone is the headline; the rest are chips. Good news only.
+  const [top, ...rest] = wins;
+  const from = data.sources.filter((src) => src !== "hospital").map((src) => (src === "labs" ? "your labs" : providerName(src)));
+  const fromText = from.length > 1 ? `${from.slice(0, -1).join(", ")} and ${from.at(-1)}` : from[0] ?? "your data";
   return layout(
-    "My charts · AyuOS",
-    `${STYLE}<h1>My charts</h1>
-    <p class="lede">Picked for the data you have. Everything is drawn on this Mac from your own records.</p>
-    ${winsHtml}${empty}${cards.join("")}${lockedHtml}`,
+    "Charts · AyuOS",
+    `${STYLE}<div class="page-head" style="flex-direction:column;align-items:flex-start;gap:16px">
+      <div><span class="eyebrow">Picked from ${e(fromText)}</span><h1 style="max-width:900px">${top ? e(top.title) + "." : "Your charts"}</h1>${top ? `<p class="lede" style="margin:8px 0 0">${e(top.detail)}</p>` : ""}</div>
+      ${rest.length ? `<div class="chips">${rest.map((w) => `<span class="milestone" title="${e(w.detail)}"><span class="tick">✓</span>${e(w.title)}</span>`).join("")}</div>` : ""}
+    </div>
+    <div class="charts">${cards.join("")}</div>${lockedHtml}`,
     "",
     "/insights"
   );

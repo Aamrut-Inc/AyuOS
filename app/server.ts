@@ -41,10 +41,11 @@ import { SyncRunStore } from "../load/sync-runs";
 import { RawFhirStore } from "../load/raw-store";
 import { AttachmentStore } from "../load/attachment-store";
 import { runTransform } from "../transform/run";
-import { loginPage, wearablesDataPage, ehrDataPage, wearableConnectErrorPage, wearableSetupPage, linkUpConnectPage } from "./pages";
+import { todayPage, sourcesPage, summarizeSources, setShellStatus, wearablesDataPage, ehrDataPage, wearableConnectErrorPage, wearableSetupPage, linkUpConnectPage } from "./pages";
 import { Scheduler } from "./scheduler";
 import { recordPage } from "./record";
 import { insightsPage } from "./insights/page";
+import { loadTodayData } from "./today";
 import { helpPage } from "./help-page";
 import { importLabPdf, reparseLabPdf } from "./lab-import";
 import { warmPdfReader } from "../extract/lab-pdf/pdf-text";
@@ -110,7 +111,7 @@ function wearableJob(provider: WearableProvider) {
         const connection = (await store.list()).find((c) => c.provider === provider);
         if (!connection) return { skipped: "not connected" };
         if (connection.status === "needs_reconnect") {
-          throw new Error(`${PROVIDERS[provider].name}'s login expired or was revoked — click Reconnect on the home page.`);
+          throw new Error(`${PROVIDERS[provider].name}'s login expired or was revoked — click Reconnect on the Sources page.`);
         }
         const result = await syncProvider(store, provider, userId);
         await agentAfterWearableSync();
@@ -133,6 +134,102 @@ const libreLinkUpJob = {
     return result;
   }
 };
+
+// Data shared by Today and Sources: connections, sync jobs, hospitals, labs.
+async function sourcesContext(url: URL) {
+  const wearables = new WearableConnectionStore(loadPostgresConfig());
+  let connections;
+  try {
+    connections = await wearables.list();
+  } finally {
+    await wearables.close();
+  }
+
+  const sql = new SQL(loadPostgresConfig().connectionString);
+  let ehrConnected = false;
+  let ehrLastFetched: string | null = null;
+  let ehrResourceCount = 0;
+  const lastReadingByProvider = new Map<string, string>();
+  try {
+    const [ehrRow] = await sql`
+      SELECT count(*) AS n, max(fetched_at) AS latest
+      FROM clinical.fhir_resources WHERE is_current
+    `;
+    ehrResourceCount = Number(ehrRow?.n ?? 0);
+    ehrConnected = ehrResourceCount > 0;
+    ehrLastFetched = ehrRow?.latest ?? null;
+
+    const readingRows = await sql`
+      SELECT source_provider, max(ts) AS latest
+      FROM timeseries.readings WHERE user_id = ${userId}
+      GROUP BY source_provider
+    `;
+    for (const row of readingRows) {
+      lastReadingByProvider.set(row.source_provider, row.latest);
+    }
+  } finally {
+    await sql.close();
+  }
+
+  const runs = new SyncRunStore(loadPostgresConfig());
+  const labs = new LabStore(loadPostgresConfig());
+  let jobs;
+  let labDocs;
+  try {
+    jobs = await runs.summaries();
+    labDocs = await labs.listDocuments();
+  } finally {
+    await runs.close();
+    await labs.close();
+  }
+  const hospitals = new EhrConnectionStore(loadPostgresConfig());
+  let hospitalConnections;
+  try {
+    hospitalConnections = await hospitals.list();
+  } finally {
+    await hospitals.close();
+  }
+  const labCard = labUploadCard(
+    labDocs.filter((d) => d.status === "needs_review").length,
+    labDocs.reduce((sum, d) => sum + d.confirmed, 0)
+  );
+
+  const meta = {
+    ehrLastFetched,
+    ehrResourceCount,
+    lastReadingByProvider,
+    jobs,
+    freeDiskBytes: freeDiskBytes(),
+    fileVaultOn: fileVaultOn(),
+    syncing: url.searchParams.get("syncing") === "1",
+    hospitalsCard: hospitalsCard(hospitalConnections),
+    wearablesConfigured: wearablesConfigured(),
+    libreFollowing: await linkUpFollowingName(loadPostgresConfig()),
+    checklist: {
+      wearable: connections.some((c) => c.status === "active"),
+      hospital: hospitalConnections.some((c) => c.lastImportStatus === "success"),
+      labs: labDocs.length > 0
+    },
+    extraCards: labCard,
+    extraScript: LAB_DROPZONE_SCRIPT
+  };
+  const hospitalsConnected = hospitalConnections.some((c) => c.lastImportStatus === "success");
+  const summary = summarizeSources(connections, meta, hospitalsConnected, labDocs.length > 0);
+  return { connections, meta, summary };
+}
+
+// The shell's avatar dot follows the same "needs attention" list as Today.
+async function refreshShellStatus(summary: { attention: Array<{ level: string; title: string }> }): Promise<void> {
+  const sql = new SQL(loadPostgresConfig().connectionString);
+  try {
+    const [p] = await sql`SELECT given_names FROM clinical.patient WHERE source NOT LIKE '%sandbox%' AND given_names IS NOT NULL LIMIT 1`;
+    const g = p?.given_names;
+    const first = (Array.isArray(g) ? g[0] : typeof g === "string" ? g.replace(/^\{|\}$/g, "") : "") as string;
+    setShellStatus({ initial: first ? first.trim()[0]!.toUpperCase() : "", attention: summary.attention.filter((a) => a.level !== "ok").map((a) => a.title) });
+  } finally {
+    await sql.close();
+  }
+}
 
 const scheduler = new Scheduler(loadPostgresConfig(), [...WEARABLE_PROVIDERS.map(wearableJob), libreLinkUpJob, agentNightlyJob]);
 
@@ -198,85 +295,16 @@ Bun.serve({
       if (response) return response;
     }
 
-    if (url.pathname === "/") {
-      const wearables = new WearableConnectionStore(loadPostgresConfig());
-      let connections;
-      try {
-        connections = await wearables.list();
-      } finally {
-        await wearables.close();
-      }
-
+    if (url.pathname === "/" || url.pathname === "/sources") {
+      const { connections, meta, summary } = await sourcesContext(url);
+      void refreshShellStatus(summary).catch(() => {});
+      if (url.pathname === "/sources") return html(sourcesPage(connections, meta));
       const sql = new SQL(loadPostgresConfig().connectionString);
-      let ehrConnected = false;
-      let ehrLastFetched: string | null = null;
-      let ehrResourceCount = 0;
-      const lastReadingByProvider = new Map<string, string>();
       try {
-        const [ehrRow] = await sql`
-          SELECT count(*) AS n, max(fetched_at) AS latest
-          FROM clinical.fhir_resources WHERE is_current
-        `;
-        ehrResourceCount = Number(ehrRow?.n ?? 0);
-        ehrConnected = ehrResourceCount > 0;
-        ehrLastFetched = ehrRow?.latest ?? null;
-
-        const readingRows = await sql`
-          SELECT source_provider, max(ts) AS latest
-          FROM timeseries.readings WHERE user_id = ${userId}
-          GROUP BY source_provider
-        `;
-        for (const row of readingRows) {
-          lastReadingByProvider.set(row.source_provider, row.latest);
-        }
+        return html(todayPage(await loadTodayData(sql), summary, meta));
       } finally {
         await sql.close();
       }
-
-      const runs = new SyncRunStore(loadPostgresConfig());
-      const labs = new LabStore(loadPostgresConfig());
-      let jobs;
-      let labDocs;
-      try {
-        jobs = await runs.summaries();
-        labDocs = await labs.listDocuments();
-      } finally {
-        await runs.close();
-        await labs.close();
-      }
-      const hospitals = new EhrConnectionStore(loadPostgresConfig());
-      let hospitalConnections;
-      try {
-        hospitalConnections = await hospitals.list();
-      } finally {
-        await hospitals.close();
-      }
-      const labCard = labUploadCard(
-        labDocs.filter((d) => d.status === "needs_review").length,
-        labDocs.reduce((sum, d) => sum + d.confirmed, 0)
-      );
-
-      return html(
-        loginPage(connections, ehrConnected, {
-          ehrLastFetched,
-          ehrResourceCount,
-          lastReadingByProvider,
-          jobs,
-          freeDiskBytes: freeDiskBytes(),
-          fileVaultOn: fileVaultOn(),
-          syncing: url.searchParams.get("syncing") === "1",
-          hospitalsCard: hospitalsCard(hospitalConnections),
-          wearablesConfigured: wearablesConfigured(),
-          libreFollowing: await linkUpFollowingName(loadPostgresConfig()),
-          checklist: {
-            wearable: connections.some((c) => c.status === "active"),
-            hospital: hospitalConnections.some((c) => c.lastImportStatus === "success"),
-            labs: labDocs.length > 0
-          },
-          extraCards: labCard,
-          extraScript: LAB_DROPZONE_SCRIPT
-        })
-      );
     }
 
     if (url.pathname === "/connect/libre" && req.method === "GET") {
