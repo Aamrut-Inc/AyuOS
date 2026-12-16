@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Doctor Packet: Cardiology (sample)</title>
+<style>
+@page { size: A4; margin: 16mm 15mm 18mm; @bottom-left { content: "Prepared by AyuOS on 14 Dec 2026 · Not a diagnosis"; font: 8pt -apple-system, Helvetica, sans-serif; color: #777; } @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8pt -apple-system, Helvetica, sans-serif; color: #777; } }
+* { box-sizing: border-box; }
+body { font: 10pt/1.45 -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; color: #1d2330; margin: 0; }
+.sample { background: #fff4d6; border: 1px solid #e8c766; color: #6b5200; padding: 5px 9px; font-size: 8.5pt; border-radius: 4px; margin-bottom: 10px; }
+header { border-bottom: 2px solid #1f5f8b; padding-bottom: 8px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: flex-end; }
+header h1 { font-size: 17pt; margin: 0; color: #1f5f8b; letter-spacing: -0.2px; }
+header .who { font-size: 10.5pt; margin-top: 3px; }
+header .meta { text-align: right; font-size: 8.5pt; color: #555; line-height: 1.5; }
+h2 { break-after: avoid; page-break-after: avoid; font-size: 11.5pt; color: #1f5f8b; margin: 14px 0 5px; padding-bottom: 2px; border-bottom: 1px solid #d5dee8; display: flex; justify-content: space-between; align-items: baseline; }
+h2 .src { font-size: 7.5pt; font-weight: 500; color: #889; text-transform: uppercase; letter-spacing: .5px; }
+h3 { font-size: 10pt; margin: 10px 0 4px; color: #333; }
+ul, ol { margin: 4px 0; padding-left: 18px; } li { margin: 2px 0; }
+.reason { background: #f4f7fa; border-left: 3px solid #1f5f8b; padding: 6px 10px; font-style: italic; }
+table { width: 100%; border-collapse: collapse; font-size: 8.8pt; margin: 4px 0 8px; page-break-inside: auto; }
+th { text-align: left; background: #eef2f6; font-weight: 600; padding: 4px 6px; border-bottom: 1px solid #c9d3de; }
+td { padding: 3.5px 6px; border-bottom: 1px solid #e6eaef; vertical-align: top; }
+tr { page-break-inside: avoid; }
+.H { color: #b3261e; font-weight: 600; } .L { color: #b35c00; font-weight: 600; }
+.tag { display: inline-block; font-size: 7.5pt; font-weight: 600; padding: 1px 5px; border-radius: 3px; margin-right: 3px; white-space: nowrap; }
+.t-per { background: #fde2e0; color: #8f1d16; } .t-wor { background: #fbd5d2; color: #7a1610; } .t-nev { background: #fff0cc; color: #7a5600; } .t-out { background: #ffe9d6; color: #8a4600; } .t-wear { background: #e3effa; color: #1f4f7a; } .t-urg { background: #b3261e; color: #fff; }
+.muted { color: #6b7380; } .small { font-size: 8.5pt; }
+.box { border: 1px solid #d5dee8; border-radius: 4px; padding: 7px 10px; }
+.urgent-none { color: #2e6b34; font-weight: 600; }
+.disclaimer { background: #f6f6f6; border-radius: 4px; padding: 8px 10px; font-size: 9pt; }
+.appendix { page-break-before: always; }
+.num { text-align: right; white-space: nowrap; }
+table.res { table-layout: fixed; } table.res td:first-child, table.res th:first-child { width: 24%; } table.res th:nth-last-child(2) { width: 12%; } table.res th:last-child { width: 13%; }
+.footnote { font-size: 8pt; color: #6b7380; margin-top: 2px; }
+</style></head><body>
+
+<div class="sample">SAMPLE for team review. Made-up patient and data. Labels in grey caps (CODE / AI / PATIENT / FIXED) show who produces each section; they won't appear in the real packet.</div>
+
+<header>
+  <div>
+    <h1>Doctor Packet: Cardiology visit</h1>
+    <div class="who"><b>Sample Patient</b> · born 3 Aug 1968 (58 years) · Male</div>
+  </div>
+  <div class="meta">
+    Prepared 14 Dec 2026<br>
+    Hospital records: City Hospital, imported 2 Mar 2026<br>
+    Lab reports (PDF): 3 confirmed · Oura ring: synced 13 Dec 2026<br>
+    Covers 14 Dec 2023 – 14 Dec 2026 (wearables: last 180 days)
+  </div>
+</header>
+
+<h2>1. Reason for visit <span class="src">patient</span></h2>
+<div class="reason">"Follow-up for high blood pressure and cholesterol. I sometimes feel my heart racing when I climb stairs."</div>
+
+<h2>2. Key findings <span class="src">AI · numbers checked</span></h2>
+<ul>
+  <li>Blood pressure was 136/84 or higher at all four clinic visits since March 2024, most recently 144/90 on 14 Feb 2026, while on amlodipine 5 mg.</li>
+  <li>LDL cholesterol rose at every test, from 142 to 164 mg/dL (Mar 2024 – Feb 2026), including after atorvastatin 20 mg was started in Nov 2024.</li>
+  <li>HbA1c went from 5.8% to 6.0%, above the lab's range of 4.0–5.6%; your records list prediabetes.</li>
+  <li>hs-CRP, a marker of inflammation, was 3.8 mg/L in Nov 2024 and hasn't been rechecked.</li>
+  <li>Over the last 90 days you slept 6 h 12 min a night and walked 5,840 steps a day on average, both lower than the 90 days before.</li>
+</ul>
+
+<h2>3. Flags needing attention <span class="src">code</span></h2>
+<table>
+  <tr><th style="width:24%">Flag</th><th style="width:20%">Test</th><th>Detail</th></tr>
+  <tr><td><span class="tag t-per">Persistent</span><span class="tag t-wor">Worsening</span></td><td>LDL cholesterol</td><td>Above range (0–99 mg/dL) on all 4 results; rising each time: 142 → 151 → 158 → 164 mg/dL (12 Mar 2024 – 14 Feb 2026)</td></tr>
+  <tr><td><span class="tag t-per">Persistent</span></td><td>Blood pressure (clinic)</td><td>At or above 130/80 at all 4 visits; latest 144/90 mmHg on 14 Feb 2026</td></tr>
+  <tr><td><span class="tag t-per">Persistent</span></td><td>Total cholesterol</td><td>Above range (0–199 mg/dL) on all 4 results; latest 246 mg/dL</td></tr>
+  <tr><td><span class="tag t-per">Persistent</span></td><td>Triglycerides</td><td>Above range (0–149 mg/dL) on all 4 results; latest 181 mg/dL</td></tr>
+  <tr><td><span class="tag t-per">Persistent</span></td><td>HDL cholesterol</td><td>Below range (40 mg/dL or more) on the last 3 results: 39, 38, 38 mg/dL</td></tr>
+  <tr><td><span class="tag t-per">Persistent</span></td><td>BMI</td><td>Above range (18.5–24.9) at all 4 visits; latest 30.5 on 14 Feb 2026</td></tr>
+  <tr><td><span class="tag t-nev">Never re-tested</span></td><td>hs-CRP</td><td>3.8 mg/L on 5 Nov 2024 (range 0–3.0); no later result</td></tr>
+  <tr><td><span class="tag t-out">Latest out of range</span></td><td>HbA1c</td><td>6.0% on 14 Feb 2026 (range 4.0–5.6)</td></tr>
+  <tr><td><span class="tag t-wear">Wearable</span></td><td>Sleep duration</td><td>6 h 12 min a night on average over the last 90 days (range 7–9 h)</td></tr>
+</table>
+<div class="small"><b>Not on record (last 3 years):</b> ApoB, Lp(a), NT-proBNP/BNP, echocardiogram, stress test, Holter/event monitor.</div>
+
+<h2>4. Current medicines <span class="src">code</span></h2>
+<table>
+  <tr><th>Medicine</th><th>Dose and instructions</th><th>Since</th><th>Prescribed by</th></tr>
+  <tr><td>Amlodipine</td><td>5 mg tablet, once daily</td><td>12 Mar 2024</td><td>Dr. A. Rao</td></tr>
+  <tr><td>Atorvastatin</td><td>20 mg tablet, once daily at night</td><td>5 Nov 2024</td><td>Dr. A. Rao</td></tr>
+  <tr><td>Ibuprofen</td><td>400 mg tablet, as needed for pain</td><td>20 Jun 2025</td><td>Dr. S. Iyer</td></tr>
+</table>
+<div class="footnote">From prescriptions marked active in your hospital records. AyuOS can't confirm which you actually take.</div>
+
+<h2>5. Questions to ask <span class="src">AI · numbers checked</span></h2>
+<ol>
+  <li>My blood pressure has stayed above 130/80 on amlodipine 5 mg. Should my treatment change?</li>
+  <li>My LDL kept rising after I started atorvastatin 20 mg. What LDL should I aim for, given my father's heart attack at 52?</li>
+  <li>Should I be tested for Lp(a) or ApoB?</li>
+  <li>Could the racing heart I feel on stairs need a test such as an ECG monitor or an echocardiogram?</li>
+  <li>Could taking ibuprofen be affecting my blood pressure?</li>
+  <li>Should my hs-CRP and HbA1c be rechecked, and when?</li>
+</ol>
+
+<h2>6. Urgent warning signs <span class="src">code + fixed list</span></h2>
+<div class="box">
+  <div><b>From your records:</b> <span class="urgent-none">None found.</span></div>
+  <div style="margin-top:5px"><b>Seek emergency care (call your local emergency number) if you have:</b> <span class="muted small">[list to be written with Dr. Varun]</span></div>
+  <ul class="small">
+    <li>Chest pain, pressure or tightness lasting more than a few minutes, or spreading to the arm, jaw or back</li>
+    <li>Fainting, or sudden severe shortness of breath</li>
+    <li>Sudden weakness or numbness of the face, arm or leg, trouble speaking, or loss of vision</li>
+    <li>A very fast or irregular heartbeat with dizziness or chest pain</li>
+  </ul>
+</div>
+
+<h2>7. Discuss this with your doctor <span class="src">fixed</span></h2>
+<div class="disclaimer">This packet was prepared by AyuOS from your own records. It is a summary to help your visit, not a diagnosis or treatment advice. Results may be incomplete or out of date; your doctor may have information that is not here. Don't start, stop or change any medicine based on this packet.</div>
+
+<!-- ================= APPENDIX ================= -->
+<div class="appendix">
+<h2>Appendix A: Results <span class="src">code</span></h2>
+<div class="small muted">Newest first. <span class="H">▲</span> above range, <span class="L">▼</span> below range. Ranges are as printed by the lab for each result.</div>
+
+<h3>Lipids</h3>
+<table class="res">
+  <tr><th>Test</th><th>14 Feb 2026</th><th>20 Jun 2025</th><th>5 Nov 2024</th><th>12 Mar 2024</th><th>Range</th><th>Unit</th></tr>
+  <tr><td>LDL cholesterol (calc.)</td><td class="H">164 ▲</td><td class="H">158 ▲</td><td class="H">151 ▲</td><td class="H">142 ▲</td><td>0–99</td><td>mg/dL</td></tr>
+  <tr><td>Total cholesterol</td><td class="H">246 ▲</td><td class="H">241 ▲</td><td class="H">236 ▲</td><td class="H">228 ▲</td><td>0–199</td><td>mg/dL</td></tr>
+  <tr><td>HDL cholesterol</td><td class="L">38 ▼</td><td class="L">38 ▼</td><td class="L">39 ▼</td><td>41</td><td>≥ 40</td><td>mg/dL</td></tr>
+  <tr><td>Triglycerides</td><td class="H">181 ▲</td><td class="H">172 ▲</td><td class="H">155 ▲</td><td class="H">168 ▲</td><td>0–149</td><td>mg/dL</td></tr>
+</table>
+
+<h3>Diabetes and kidney</h3>
+<table class="res">
+  <tr><th>Test</th><th>14 Feb 2026</th><th>20 Jun 2025</th><th>5 Nov 2024</th><th>12 Mar 2024</th><th>Range</th><th>Unit</th></tr>
+  <tr><td>HbA1c</td><td class="H">6.0 ▲</td><td>—</td><td class="H">5.8 ▲</td><td>—</td><td>4.0–5.6</td><td>%</td></tr>
+  <tr><td>Glucose, fasting</td><td>99</td><td>—</td><td>96</td><td>—</td><td>70–99</td><td>mg/dL</td></tr>
+  <tr><td>Creatinine</td><td>1.1</td><td>1.1</td><td>—</td><td>1.0</td><td>0.7–1.3</td><td>mg/dL</td></tr>
+  <tr><td>eGFR</td><td>74</td><td>76</td><td>—</td><td>82</td><td>≥ 60</td><td>mL/min/1.73m²</td></tr>
+  <tr><td>Potassium</td><td>4.6</td><td>—</td><td>—</td><td>4.4</td><td>3.5–5.1</td><td>mmol/L</td></tr>
+  <tr><td>Sodium</td><td>139</td><td>—</td><td>—</td><td>140</td><td>135–145</td><td>mmol/L</td></tr>
+</table>
+
+<h3>Heart, inflammation and other</h3>
+<table class="res">
+  <tr><th>Test</th><th>14 Feb 2026</th><th>20 Jun 2025</th><th>5 Nov 2024</th><th>12 Mar 2024</th><th>Range</th><th>Unit</th></tr>
+  <tr><td>hs-CRP</td><td>—</td><td>—</td><td class="H">3.8 ▲</td><td>—</td><td>0–3.0</td><td>mg/L</td></tr>
+  <tr><td>TSH</td><td>2.1</td><td>—</td><td>—</td><td>—</td><td>0.4–4.0</td><td>mIU/L</td></tr>
+  <tr><td>Hemoglobin</td><td>14.6</td><td>—</td><td>—</td><td>14.9</td><td>13.5–17.5</td><td>g/dL</td></tr>
+  <tr><td>ALT</td><td>34</td><td>31</td><td>—</td><td>—</td><td>0–41</td><td>U/L</td></tr>
+</table>
+
+<h3>Clinic vitals</h3>
+<table class="res">
+  <tr><th>Measure</th><th>14 Feb 2026</th><th>20 Jun 2025</th><th>5 Nov 2024</th><th>12 Mar 2024</th><th>Range</th><th>Unit</th></tr>
+  <tr><td>Blood pressure</td><td class="H">144/90 ▲</td><td class="H">136/84 ▲</td><td class="H">142/88 ▲</td><td class="H">138/86 ▲</td><td>&lt; 130/80 *</td><td>mmHg</td></tr>
+  <tr><td>Heart rate</td><td>82</td><td>80</td><td>74</td><td>78</td><td>60–100 *</td><td>bpm</td></tr>
+  <tr><td>Weight</td><td>91.4</td><td>90.1</td><td>89.0</td><td>88.2</td><td>—</td><td>kg</td></tr>
+  <tr><td>BMI</td><td class="H">30.5 ▲</td><td class="H">30.1 ▲</td><td class="H">29.7 ▲</td><td class="H">29.5 ▲</td><td>18.5–24.9 *</td><td>kg/m²</td></tr>
+</table>
+<div class="footnote">* No range sent by the hospital; AyuOS's standard adult range is used.</div>
+
+<h2>Appendix B: Wearables (Oura) <span class="src">code</span></h2>
+<table>
+  <tr><th>Measure</th><th class="num">Last 90 days<br><span class="muted small">15 Sep – 13 Dec 2026</span></th><th class="num">90 days before<br><span class="muted small">17 Jun – 14 Sep 2026</span></th><th>Range</th><th>Nights/days with data</th></tr>
+  <tr><td>Lowest heart rate during sleep</td><td class="num">58 bpm</td><td class="num">55 bpm</td><td>40–100</td><td>84 / 88</td></tr>
+  <tr><td>HRV during sleep (SDNN)</td><td class="num">31 ms</td><td class="num">36 ms</td><td class="muted">trend only</td><td>84 / 88</td></tr>
+  <tr><td>Nightly SpO2 (average)</td><td class="num">96.1%</td><td class="num">96.4%</td><td>≥ 95%</td><td>81 / 86</td></tr>
+  <tr><td>Sleep respiratory rate</td><td class="num">15.2 /min</td><td class="num">15.0 /min</td><td>12–20</td><td>84 / 88</td></tr>
+  <tr><td>Sleep duration (main sleep)</td><td class="num H">6 h 12 min ▼</td><td class="num">6 h 41 min</td><td>7–9 h</td><td>84 / 88</td></tr>
+  <tr><td>Steps per day</td><td class="num">5,840</td><td class="num">7,210</td><td class="muted">trend only</td><td>89 / 90</td></tr>
+  <tr><td>VO2 max (Oura estimate)</td><td class="num">33</td><td class="num">34</td><td class="muted">trend only</td><td>6 / 5 tests</td></tr>
+</table>
+
+<h2>Appendix C: Medicine history <span class="src">code</span></h2>
+<table>
+  <tr><th>Medicine</th><th>Dose</th><th>Started</th><th>Status</th></tr>
+  <tr><td>Ibuprofen</td><td>400 mg as needed</td><td>20 Jun 2025</td><td>Active</td></tr>
+  <tr><td>Atorvastatin</td><td>20 mg once daily at night</td><td>5 Nov 2024</td><td>Active</td></tr>
+  <tr><td>Amlodipine</td><td>5 mg once daily</td><td>12 Mar 2024</td><td>Active</td></tr>
+  <tr><td>Lisinopril</td><td>10 mg once daily</td><td>10 May 2023</td><td>Stopped 12 Mar 2024</td></tr>
+</table>
+
+<h2>Appendix D: Background <span class="src">code</span></h2>
+<table>
+  <tr><th style="width:22%">Kind</th><th>Details</th></tr>
+  <tr><td>Conditions (active)</td><td><b>Essential hypertension</b> (since 2023) · <b>Hyperlipidemia</b> (since Nov 2024) · <b>Prediabetes</b> (since Feb 2026) · Lower back pain (since Jun 2025)</td></tr>
+  <tr><td>Allergies</td><td>Penicillin: rash</td></tr>
+  <tr><td>Family history</td><td>Father: heart attack at age 52 · Mother: type 2 diabetes</td></tr>
+  <tr><td>Reports</td><td><b>ECG, 20 Jun 2025:</b> "Normal sinus rhythm, rate 76. No acute ST-T changes."</td></tr>
+</table>
+<div class="footnote">Conditions in bold are the ones relevant to a cardiology visit.</div>
+</div>
+</body></html>
