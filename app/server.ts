@@ -20,6 +20,7 @@ function wearablesConfigured(): Record<WearableProvider, boolean> {
 import { WearableConnectionStore } from "../load/wearable-connections";
 import { newLoginState, startWearableCallbackServer } from "./wearable-callback";
 import { parseVitalsFromZip } from "../extract/apple-health/parse-vitals";
+import { handleMedsRequest } from "./meds/page";
 import { importLibreCsv } from "../extract/libre/import";
 import { LinkUpError, linkUpLogin, linkUpPatients, type LinkUpPatient, type LinkUpSession } from "../extract/libre/linkup";
 import { linkUpFollowingName, removeLinkUpConnection, saveLinkUpConnection, syncLinkUp } from "../extract/libre/linkup-sync";
@@ -283,6 +284,11 @@ Bun.serve({
         ? [...allowedHosts].some((h) => origin === `http://${h}`)
         : site === null || site === "same-origin" || site === "none";
       if (!sameOrigin) return new Response("Forbidden", { status: 403 });
+    }
+
+    if (url.pathname === "/medicines" || url.pathname.startsWith("/medicines/")) {
+      const response = await handleMedsRequest(req, url);
+      if (response) return response;
     }
 
     if (url.pathname === "/query" || url.pathname.startsWith("/api/query/")) {

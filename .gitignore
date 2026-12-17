@@ -9,3 +9,9 @@ node_modules/
 
 # Agent evaluation: synthetic databases' files and run reports
 agent/eval/.data/
+
+# BNF extraction output (licensed content, kept out of git)
+extract/bnf/.data/
+
+# DDInter CSVs (downloaded by hand from ddinter2.scbdd.com, ~13 MB)
+extract/ddinter/.data/
