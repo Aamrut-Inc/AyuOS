@@ -16,10 +16,24 @@ if ! command -v swiftc >/dev/null 2>&1; then
 fi
 
 echo "Building AyuOS.app ..."
-swiftc -O -framework AppKit -framework WebKit "$HERE/AyuOSApp.swift" -o "$WORK/AyuOS"
+# Some Command Line Tools releases ship two module maps that both define
+# SwiftBridging, which breaks every build; hide the duplicate (build only,
+# nothing on the system changes).
+SWIFT_FLAGS=()
+CLT_SWIFT=/Library/Developer/CommandLineTools/usr/include/swift
+if [ -f "$CLT_SWIFT/module.modulemap" ] && [ -f "$CLT_SWIFT/bridging.modulemap" ] \
+   && grep -q "module SwiftBridging" "$CLT_SWIFT/module.modulemap" && grep -q "module SwiftBridging" "$CLT_SWIFT/bridging.modulemap"; then
+  : > "$WORK/empty.modulemap"
+  cat > "$WORK/overlay.yaml" <<YAML
+{ "version": 0, "case-sensitive": "false", "roots": [ { "name": "$CLT_SWIFT", "type": "directory",
+  "contents": [ { "name": "bridging.modulemap", "type": "file", "external-contents": "$WORK/empty.modulemap" } ] } ] }
+YAML
+  SWIFT_FLAGS=(-vfsoverlay "$WORK/overlay.yaml")
+fi
+swiftc -O -framework AppKit -framework WebKit ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"} "$HERE/AyuOSApp.swift" -o "$WORK/AyuOS"
 
 # Icon: draw once, then every size macOS wants.
-swift "$HERE/make-icon.swift" "$WORK/icon.png" 2>/dev/null
+swift ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"} "$HERE/make-icon.swift" "$WORK/icon.png" 2>/dev/null
 mkdir -p "$WORK/AyuOS.iconset"
 for s in 16 32 128 256 512; do
   sips -z $s $s "$WORK/icon.png" --out "$WORK/AyuOS.iconset/icon_${s}x${s}.png" >/dev/null

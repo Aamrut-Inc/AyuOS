@@ -267,6 +267,27 @@ Bun.serve({
   // setup); Bun's default 10 s would drop them mid-request.
   idleTimeout: 30,
   async fetch(req) {
+    return closeConnection(await route(req));
+  }
+});
+
+// Every response closes its connection. Bun drops idle connections after
+// idleTimeout; the app's web view would otherwise reuse a dropped one for the
+// next form button (a POST, which WebKit won't retry), fail, and show its
+// "AyuOS is starting" page. A fresh local connection per request costs nothing.
+function closeConnection(res: Response): Response {
+  try {
+    res.headers.set("connection", "close");
+    return res;
+  } catch {
+    // Response.redirect() has immutable headers.
+    const headers = new Headers(res.headers);
+    headers.set("connection", "close");
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+  }
+}
+
+async function route(req: Request): Promise<Response> {
     const url = new URL(req.url);
 
     // Only this machine's own pages may talk to the app. A Host check stops
@@ -808,8 +829,7 @@ Bun.serve({
     }
 
     return new Response("Not found", { status: 404 });
-  }
-});
+}
 
 console.log(`AyuOS app running at http://127.0.0.1:${PORT}`);
 

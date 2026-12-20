@@ -61,9 +61,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     @objc func reload() { if webView != nil { load() } }
 
-    // The background app may still be starting (e.g. right after login, while
-    // Docker comes up): show a friendly page and retry.
+    // A page didn't load. Only if the background app isn't answering (e.g. right
+    // after login) show the "starting" page and retry; a cancelled click or a
+    // one-off dropped connection stays on the current page.
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        let ns = error as NSError
+        if ns.code == NSURLErrorCancelled || (ns.domain == "WebKitErrorDomain" && ns.code == 102) { return }
+        var check = URLRequest(url: statusURL)
+        check.timeoutInterval = 3
+        URLSession.shared.dataTask(with: check) { [weak self] _, response, _ in
+            DispatchQueue.main.async {
+                if response is HTTPURLResponse {
+                    if webView.url?.host == "127.0.0.1" { webView.reload() } else { self?.load() }
+                } else {
+                    self?.showStarting()
+                }
+            }
+        }.resume()
+    }
+
+    func showStarting() {
         let html = """
         <html><body style="font-family:-apple-system;max-width:520px;margin:120px auto;color:#333;text-align:center">
         <h2>AyuOS is starting…</h2><p style="color:#777">Waiting for the background app (this can take a minute after a restart).</p>
