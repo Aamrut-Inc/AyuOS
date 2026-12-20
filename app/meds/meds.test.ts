@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { SQL } from "bun";
 import { PrivacyGuard } from "../../agent/gateway/privacy";
 import type { ModelAdapter, ProviderRequest } from "../../agent/gateway/types";
-import { askMedicines, buildFacts, checkAnswer, stripIds, type Answer, type SourceItem } from "./ask";
+import { askMedicines, buildFacts, checkAnswer, stripIds, verdictFor, type Answer, type SourceItem } from "./ask";
 import { findLabel, labelExcerpt, tableText } from "./labels";
 import { parsePubmedXml, searchPubmed } from "./pubmed";
 import type { HttpGet } from "./web";
@@ -264,10 +264,8 @@ describe("answer check", () => {
   ];
   const good: Answer = {
     summary: "Statins slightly raise diabetes risk; one severe interaction was found.",
-    sections: [
-      { heading: "Diabetes risk", paragraphs: [{ text: "Across trials, risk rose 9% (relative): 1 extra case per 255 people over 4 years. Your HbA1c is 5.9.", cites: ["P1", "H1"] }] },
-      { heading: "Interaction", paragraphs: [{ text: "Clarithromycin with simvastatin is a Severe interaction (BNF p. 1596).", cites: ["I1"] }] }
-    ],
+    medicines: [{ name: "Simvastatin", plain: "Clarithromycin with simvastatin is a Severe interaction (BNF p. 1596).", cites: ["I1"] }],
+    key_points: [{ text: "Across trials, risk rose 9% (relative): 1 extra case per 255 people over 4 years. Your HbA1c is 5.9.", cites: ["P1", "H1"] }],
     comparison: null,
     questions: ["Is my HbA1c of 5.9 a reason to prefer one statin over another?"],
     gaps: []
@@ -276,13 +274,14 @@ describe("answer check", () => {
     expect(checkAnswer(good, sources, facts, "statins and diabetes?")).toEqual([]);
   });
   test("numbers must come from the cited source, not just any source", () => {
-    const moved: Answer = { ...good, sections: [{ heading: "x", paragraphs: [{ text: "Risk rose 9%.", cites: ["H1"] }] }, good.sections[1]!] };
+    const moved: Answer = { ...good, key_points: [{ text: "Risk rose 9%.", cites: ["H1"] }] };
     expect(checkAnswer(moved, sources, facts, "q").join("\n")).toContain("number 9, which isn't in the sources it cites (H1)");
   });
   test("invented sources and numbers, changed severities, instructions and uncovered facts are caught", () => {
     const bad: Answer = {
       summary: "Muscle damage happens in 30% of people.",
-      sections: [{ heading: "x", paragraphs: [{ text: "This is a mild interaction.", cites: ["I1", "P9"] }] }],
+      medicines: [{ name: "x", plain: "This is a mild interaction.", cites: ["I1", "P9"] }],
+      key_points: [{ text: "word ".repeat(60), cites: [] }],
       comparison: { title: "t", columns: ["a", "b"], rows: [{ label: "r", cells: [{ text: "ok", cites: [] }] }] },
       questions: ["You should stop taking simvastatin."],
       gaps: []
@@ -293,13 +292,13 @@ describe("answer check", () => {
     expect(issues).toContain('says "mild"');
     expect(issues).toContain("tells them what to do");
     expect(issues).toContain("has 1 cells for 2 columns");
-    expect(checkAnswer({ ...good, sections: [good.sections[0]!] }, sources, facts, "q").join("\n")).toContain("interaction I1");
+    expect(issues).toContain("key point 1 is 60 words");
   });
   test("source ids written into the text are removed; digits inside words aren't numbers", () => {
     const ids = new Set(["P1", "H2", "H3", "L3"]);
     expect(stripIds("Risk rose 9% [P1][L3]. Your HbA1c (H2–H3) is high.", ids)).toBe("Risk rose 9%. Your HbA1c is high.");
     expect(stripIds("H1 blockers differ (see P1).", ids)).toBe("H1 blockers differ (see).");
-    const a: Answer = { ...good, sections: [{ heading: "x", paragraphs: [{ text: "Your HbA1c is above the normal range.", cites: ["H1"] }] }, good.sections[1]!] };
+    const a: Answer = { ...good, key_points: [{ text: "Your HbA1c is above the normal range.", cites: ["H1"] }] };
     expect(checkAnswer(a, sources, facts, "q")).toEqual([]);
   });
   test("an \"Aspect\" first column is folded into the row labels", async () => {
@@ -310,8 +309,36 @@ describe("answer check", () => {
     expect(a.comparison!.rows[0]!.cells.map((c) => c.text)).toEqual(["x", "y"]);
   });
   test("numbers from the question itself are allowed", () => {
-    const a: Answer = { ...good, summary: "You took 2.5 mg and then 5 mg.", sections: good.sections };
+    const a: Answer = { ...good, summary: "You took 2.5 mg and then 5 mg." };
     expect(checkAnswer(a, sources, facts, "I took Zepbound 2.5 mg then 5 mg")).toEqual([]);
+  });
+});
+
+describe("verdict tags (decided by code)", () => {
+  const stmt = (a: string, b: string, severity: string | null, source = "bnf") => ({ source, kind: "statement", a, b, severity, evidence: null, effect: `${a} increases the risk of bleeding.`, action: null, text: "x", page: 1, table: null }) as any;
+  const ctx = (interactions: any[], extra: Partial<Parameters<typeof verdictFor>[2]> = {}) => {
+    const factList = buildFacts(interactions, [], []);
+    return { interactions, cautions: [], allergies: [], allergyFor: new Map(), factList, fromName: () => [], noData: [], hasCurrent: true, ...extra };
+  };
+  test("the worst finding sets the tag", () => {
+    const v = verdictFor("Ibuprofen", ["ibuprofen"], ctx([stmt("ibuprofen", "lisinopril", "Mild"), stmt("ibuprofen", "warfarin", "Severe", "ddinter")]));
+    expect(v.level).toBe("serious");
+    expect(v.reasons.map((r) => r.text)).toEqual(["With Warfarin: Severe (DDInter).", "With Lisinopril: Mild. ibuprofen increases the risk of bleeding."]);
+  });
+  test("moderate and unknown severities are caution; nothing found is none; unknown drugs are unknown", () => {
+    expect(verdictFor("A", ["a"], ctx([stmt("a", "b", "Moderate")])).level).toBe("caution");
+    const mixed = verdictFor("A", ["a"], ctx([stmt("a", "c", "Unknown", "ddinter"), stmt("a", "b", "Moderate")]));
+    expect(mixed.level).toBe("caution");
+    expect(mixed.reasons.map((r) => r.text)).toEqual(["With B: Moderate. a increases the risk of bleeding.", "With C: interaction listed, severity not rated (DDInter)."]);
+    expect(verdictFor("A", ["a"], ctx([stmt("c", "b", "Severe")])).level).toBe("none");
+    expect(verdictFor("Tirzepatide", ["tirzepatide"], ctx([], { noData: ["tirzepatide"] }))).toMatchObject({ level: "unknown", note: expect.stringContaining("Not in the interaction sources") });
+    expect(verdictFor("Xyz", [], ctx([])).level).toBe("unknown");
+  });
+  test("an allergy is serious", () => {
+    const allergy = { substance: "Penicillin", criticality: "high", reactions: "rash" };
+    const factList = buildFacts([], [], [allergy]);
+    const v = verdictFor("Amoxicillin", ["amoxicillin"], { ...ctx([]), allergies: [allergy], allergyFor: new Map([[allergy, ["amoxicillin"]]]), factList });
+    expect(v.level).toBe("serious");
   });
 });
 
@@ -350,7 +377,8 @@ describe("askMedicines end to end", () => {
           ? { medicines: [{ name: "ibuprofen", brand: null, route: "oral", group: null }], together: false, label_sections: ["warnings", "side_effects"], keywords: ["kidney"], literature: ["nsaid ace inhibitor"], not_about_medicines: false }
           : {
               summary: "Ibuprofen and lisinopril can both raise potassium.",
-              sections: [{ heading: "With your medicines", paragraphs: [{ text: "Both can raise potassium; the label warns of hyperkalemia, and dyspepsia occurs in 3% to 9%.", cites: ["I1", "L1", "L2"] }] }],
+              medicines: [{ name: "ibuprofen", plain: "Both can raise potassium; the label warns of hyperkalemia.", cites: ["I1", "L1"] }],
+              key_points: [{ text: "Dyspepsia occurs in 3% to 9%.", cites: ["L2"] }],
               comparison: null,
               questions: ["Should my potassium be checked if I use ibuprofen?"],
               gaps: []
@@ -365,6 +393,7 @@ describe("askMedicines end to end", () => {
     expect(a.facts.map((f) => f.title)).toEqual(["Ibuprofen + Lisinopril (in Lisinopril 10 mg)"]);
     expect(a.sources.map((s) => s.id)).toEqual(expect.arrayContaining(["I1", "L1", "L2", "P1", "T1", "T2"]));
     expect(calls.map((c) => c.purpose)).toEqual(["meds_plan", "meds_answer"]);
+    expect(a.verdicts).toEqual([{ medicine: "ibuprofen", level: "caution", reasons: [{ level: "caution", text: "With Lisinopril 10 mg: both increase serum potassium.", factId: "I1" }], note: null }]);
     const sent = String(calls[1]!.messages[0]!.content);
     expect(sent).toContain("Drugs that increase serum potassium");
     expect(sent).toContain("hyperkalemia");

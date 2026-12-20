@@ -86,7 +86,8 @@ export type Plan = z.infer<typeof Plan>;
 const Para = z.object({ text: z.string(), cites: z.array(z.string()) });
 const Answer = z.object({
   summary: z.string(),
-  sections: z.array(z.object({ heading: z.string(), paragraphs: z.array(Para) })),
+  medicines: z.array(z.object({ name: z.string(), plain: z.string(), cites: z.array(z.string()) })),
+  key_points: z.array(Para),
   comparison: z.object({
     title: z.string(),
     columns: z.array(z.string()),
@@ -97,12 +98,32 @@ const Answer = z.object({
 });
 export type Answer = z.infer<typeof Answer>;
 
+// The tag shown for each medicine. Decided by code from the sources' own
+// severities and the person's results, never by the model.
+export const VERDICT_LEVELS = ["serious", "caution", "minor", "none", "unknown"] as const;
+export type VerdictLevel = (typeof VERDICT_LEVELS)[number];
+export const VERDICT_LABEL: Record<VerdictLevel, string> = {
+  serious: "Serious: talk to your doctor first",
+  caution: "Caution: may need monitoring or limits",
+  minor: "Minor",
+  none: "No interactions found",
+  unknown: "Not enough data"
+};
+
+export interface Verdict {
+  medicine: string;
+  level: VerdictLevel;
+  reasons: { level: VerdictLevel; text: string; factId: string }[];
+  note: string | null;
+}
+
 export interface AskResult {
   ok: boolean;
   question: string;
   error?: string;
   plan: Plan | null;
   medicines: AskedMedicine[];
+  verdicts: Verdict[];
   facts: Fact[];
   sources: SourceItem[];
   answer: Answer | null;
@@ -155,7 +176,7 @@ export async function askMedicines(deps: AskDeps, input: { question: string }): 
   const get = deps.get ?? httpGet;
   const dataSources = (await loadedSources(deps.sql)).map((s) => ({ source: s.source, title: s.title }));
   const base: AskResult = {
-    ok: false, question, plan: null, medicines: [], facts: [], sources: [], answer: null, checkIssues: [], warnings: [],
+    ok: false, question, plan: null, medicines: [], verdicts: [], facts: [], sources: [], answer: null, checkIssues: [], warnings: [],
     noData: [], checkedAgainst: [], dataSources, ms: 0
   };
 
@@ -168,6 +189,7 @@ export async function askMedicines(deps: AskDeps, input: { question: string }): 
   const warnings: string[] = [];
   const noData: string[] = [];
 
+  const currentNow = new Set(currentIngredients(list).map((c) => c.ingredient));
   // Medicines asked about -> ingredients.
   const medicines: (AskedMedicine & { brand: string | null; route: Plan["medicines"][number]["route"] })[] = [];
   for (const m of p.medicines) {
@@ -180,6 +202,8 @@ export async function askMedicines(deps: AskDeps, input: { question: string }): 
     }
     const ingredients = match?.status === "matched" ? match.ingredients.map((i) => i.name) : [];
     if (match && !ingredients.length) warnings.push(`"${m.brand ?? m.name}" wasn't recognised as a medicine.`);
+    // Their current medicines are checked against anyway; listed again they'd get a misleading tag.
+    if (ingredients.length && ingredients.every((i) => currentNow.has(i))) continue;
     if (!medicines.some((x) => x.ingredients.join() === ingredients.join() && x.route === m.route && ingredients.length)) {
       medicines.push({ name: m.brand ?? m.name, brand: m.brand, route: m.route, group: m.group, match, ingredients, label: null });
     }
@@ -197,6 +221,7 @@ export async function askMedicines(deps: AskDeps, input: { question: string }): 
   const interactions: InteractionResult[] = [];
   const cautions: Caution[] = [];
   const allergies: HealthFacts["allergies"] = [];
+  const allergyFor = new Map<HealthFacts["allergies"][number], string[]>();
   for (const ing of askedIngredients) {
     const pr = await profile(ing);
     if (!pr.known) {
@@ -209,7 +234,10 @@ export async function askMedicines(deps: AskDeps, input: { question: string }): 
       if (same) (same as any).medicines.push(displayName(ing));
       else cautions.push({ ...c, medicines: [displayName(ing)] } as Caution);
     }
-    for (const a of allergyConflicts(pr, facts)) if (!allergies.includes(a)) allergies.push(a);
+    for (const a of allergyConflicts(pr, facts)) {
+      if (!allergies.includes(a)) allergies.push(a);
+      allergyFor.set(a, [...(allergyFor.get(a) ?? []), ing]);
+    }
   }
   if (p.together) {
     for (let i = 0; i < medicines.length; i++) for (let j = i + 1; j < medicines.length; j++) {
@@ -224,6 +252,9 @@ export async function askMedicines(deps: AskDeps, input: { question: string }): 
   }
   const fromName = (ingredient: string) => current.find((c) => c.ingredient === ingredient)?.from ?? [];
   const factList = buildFacts(interactions, cautions, allergies, fromName);
+  const verdicts = medicines.map((m) => verdictFor(m.name, m.ingredients, {
+    interactions, cautions, allergies, allergyFor, factList, fromName, noData, hasCurrent: current.length > 0
+  }));
   const sources: SourceItem[] = factList.map((f) => ({
     id: f.id,
     type: f.kind,
@@ -307,6 +338,7 @@ export async function askMedicines(deps: AskDeps, input: { question: string }): 
     question,
     today: new Date().toISOString().slice(0, 10),
     medicines_asked_about: medicines.map((m) => ({ name: m.name, group: m.group, ingredients: m.ingredients, has_fda_label: !!m.label })),
+    verdicts: verdicts.map((v) => ({ medicine: v.medicine, tag: VERDICT_LABEL[v.level], reasons: v.reasons.map((r) => `${r.text} [${r.factId}]`), note: v.note })),
     current_medicines: currentMeds.map((m) => m.name),
     no_interaction_data_for: noData,
     unavailable: warnings,
@@ -317,9 +349,78 @@ export async function askMedicines(deps: AskDeps, input: { question: string }): 
   return {
     ...base, ok: true, plan: p,
     medicines: medicines.map(({ brand: _b, route: _r, ...m }) => m),
-    facts: factList, sources, answer, checkIssues: issues, warnings, noData,
+    verdicts, facts: factList, sources, answer, checkIssues: issues, warnings, noData,
     checkedAgainst: currentMeds.map((m) => m.name), ms: elapsed(started)
   };
+}
+
+const RANK: Record<VerdictLevel, number> = { serious: 4, caution: 3, minor: 2, none: 1, unknown: 0 };
+const worst = (levels: VerdictLevel[], fallback: VerdictLevel): VerdictLevel => levels.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), fallback);
+
+function severityLevel(severity: string | null): VerdictLevel {
+  if (severity === "Severe") return "serious";
+  if (severity === "Mild") return "minor";
+  return "caution"; // Moderate, Unknown severity, shared effect
+}
+
+export function verdictFor(
+  name: string,
+  ingredients: string[],
+  ctx: {
+    interactions: InteractionResult[];
+    cautions: Caution[];
+    allergies: HealthFacts["allergies"];
+    allergyFor: Map<HealthFacts["allergies"][number], string[]>;
+    factList: Fact[];
+    fromName: (ingredient: string) => string[];
+    noData: string[];
+    hasCurrent: boolean;
+  }
+): Verdict {
+  if (!ingredients.length) return { medicine: name, level: "unknown", reasons: [], note: "Not recognised as a medicine." };
+  const reasons: Verdict["reasons"] = [];
+  const mine = new Set(ingredients);
+  const names = ingredients.map(displayName);
+  ctx.interactions.forEach((r, i) => {
+    if (!mine.has(r.a)) return;
+    const other = ctx.fromName(r.b).join(", ") || displayName(r.b);
+    const id = `I${i + 1}`;
+    if (r.kind === "statement") {
+      const rated = r.severity && r.severity !== "Unknown";
+      const text = !rated
+        ? `With ${other}: interaction listed, severity not rated (${r.source === "ddinter" ? "DDInter" : "BNF"}).`
+        : r.source === "ddinter" ? `With ${other}: ${r.severity} (DDInter).` : `With ${other}: ${r.severity}. ${firstSentence(r.effect ?? r.text)}`;
+      reasons.push({ level: severityLevel(r.severity), text, factId: id });
+    } else {
+      const effect = (r.table?.title ?? "shared effect").replace(/\bdrugs (that|with) /gi, "").toLowerCase();
+      reasons.push({ level: "caution", text: `With ${other}: both ${effect}.`, factId: id });
+    }
+  });
+  ctx.factList.filter((f) => f.kind === "caution").forEach((f) => {
+    const c = ctx.cautions[Number(f.id.slice(1)) - 1]!;
+    const meds = ((c as any).medicines as string[] | undefined) ?? [];
+    if (!meds.some((m) => names.includes(m))) return;
+    const statement = String((f.detail as any).statement).replace(/^[^:]*:\s*/, "");
+    const values = c.values.map((v) => `${v.name} ${v.value ?? v.text ?? ""}${v.unit ? " " + v.unit : ""}`).join(", ");
+    reasons.push({ level: c.topic === "age" ? "minor" : "caution", text: `${values ? `Your ${values}: ` : ""}${statement}`, factId: f.id });
+  });
+  ctx.factList.filter((f) => f.kind === "allergy").forEach((f) => {
+    const a = ctx.allergies[Number(f.id.slice(1)) - 1]!;
+    if ((ctx.allergyFor.get(a) ?? []).some((i) => mine.has(i))) reasons.push({ level: "serious", text: `Allergy on record: ${a.substance}.`, factId: f.id });
+  });
+  const unrated = (t: string) => (t.includes("severity not rated") ? 1 : 0);
+  reasons.sort((a, b) => RANK[b.level] - RANK[a.level] || unrated(a.text) - unrated(b.text));
+  const unknown = ingredients.every((i) => ctx.noData.includes(i));
+  const level = worst(reasons.map((r) => r.level), unknown ? "unknown" : "none");
+  const note = unknown && !reasons.length
+    ? "Not in the interaction sources (it may be newer than them)."
+    : !ctx.hasCurrent ? "No current medicines on record to check against; only your results were checked." : null;
+  return { medicine: name, level, reasons, note };
+}
+
+function firstSentence(text: string): string {
+  const s = text.split(/(?<=[.!?])\s+/)[0] ?? text;
+  return s.length > 160 ? s.slice(0, 157) + "…" : s;
 }
 
 function studyType(types: string[]): string {
@@ -372,32 +473,28 @@ function rangeText(low: number | null, high: number | null): string | null {
 
 // ---------------------------------------------------------------- write
 
-const WRITE_SYSTEM = `You answer a person's question about medicines, as an informed friend who has read their records and the references, not as their doctor. They will take your answer to their doctor.
+const WRITE_SYSTEM = `You answer a person's question about medicines, as an informed friend who has read their records and the references, not as their doctor. They will take your answer to their doctor. They want it short and clear: no essays.
 
-You get the question and numbered SOURCES:
+You get the question, a VERDICT per medicine (a tag decided by code from the sources; never change or contradict it), and numbered SOURCES:
 - I… interactions with their medicines (BNF or DDInter), severity decided by the source;
 - C… cautions where a medicine meets their own results; A… allergy conflicts;
-- L… passages from the US FDA prescribing information (labels): how a drug works, side-effect rates from its trials, warnings, trial results;
-- P… PubMed abstracts (meta-analyses, trials, guidelines);
-- H… their record: lab trends, blood pressure, weight, conditions, family history;
-- T… their own notes on medicines they tried (dates, dose, side effects); M… their current medicines.
+- L… passages from the US FDA prescribing information (labels); P… PubMed abstracts;
+- H… their record (labs, blood pressure, conditions…); T… their own notes on medicines they tried; M… their current medicines.
 
 Write:
-- summary: 2–4 plain sentences that answer the question directly.
-- sections: the answer, organised the way the question is (e.g. one section per medicine or per question part). Each paragraph lists the source ids it relies on in cites. Bring in their own record (H, T, M) wherever it changes the picture, e.g. kidney results for painkillers, HbA1c trend for diabetes risk, their noted side effects.
-- comparison: when the question compares medicines, a table: columns are only the medicines (row names go in each row's label), rows are the aspects that matter for the question (how it works, effectiveness, common side effects, the specific risk asked about, cautions for them, interactions with their medicines). Each cell is short and cites its sources. Otherwise null.
-- questions: 3–6 specific questions to ask their doctor or pharmacist.
-- gaps: what the sources here couldn't answer (e.g. "absolute risk numbers by statin dose weren't in the retrieved abstracts"). Say so rather than filling in from memory.
+- summary: at most 2 short sentences that answer the question directly.
+- medicines: for each medicine in the verdicts, one plain sentence (max 25 words) saying what its tag means for them, citing the sources behind it.
+- key_points: 3–5 bullets (max 30 words each) with what else matters for the question: the numbers asked for, how options differ, what explains a side effect, warning signs needing urgent care. Each cites its sources.
+- comparison: only when the question compares medicines: columns are the medicines (row names go in each row's label), 3–6 rows of what matters for the question; each cell max 12 words with its sources. Otherwise null.
+- questions: up to 4 short questions for their doctor or pharmacist.
+- gaps: up to 3 short notes on what the sources couldn't answer.
 
 Rules:
-- Every number must come from the sources you cite in that paragraph or cell. Give absolute risk (e.g. 1 extra case per 255 people over 4 years) when a source gives it, and say whether a number is relative or absolute.
-- Say how strong the evidence is (meta-analysis of trials, single trial, observational study, label).
-- For side effects they experienced: say which explanations the sources support (e.g. fatigue listed among the label's common side effects, its timing), framed as possibilities, never a diagnosis.
-- Interaction severity words (Severe, Moderate, Mild) must match the interaction source exactly.
-- Never tell them to start, stop, take, avoid, switch, or change the dose of a medicine, and never say a medicine is safe for them. "Would switching be reasonable?" → lay out what the sources say for and against and turn it into a question for their doctor. The BNF's prescriber advice becomes "ask whether…".
-- If a source lists warning signs that need urgent care, include them.
-- Use only the sources. If something isn't in them, put it in gaps.
-- Source ids go only in cites, never in the text. Cite the 1–4 sources that actually support each paragraph or cell.
+- Facts come only from the sources. Every number must appear in the sources cited for that line. Say whether a risk is relative or absolute.
+- Interaction severity words (Severe, Moderate, Mild) must match the source exactly.
+- Never tell them to start, stop, take, avoid, switch, or change the dose of a medicine, and never say a medicine is safe for them; turn such points into questions for their doctor.
+- Side effects they had: say what the sources support, framed as possibilities, never a diagnosis.
+- Source ids go only in cites, never in the text. Cite 1–3 sources per line.
 Reply with JSON only.`;
 
 async function write(deps: AskDeps, bundle: unknown, sources: SourceItem[], facts: Fact[], question: string): Promise<{ answer: Answer | null; issues: string[] }> {
@@ -409,7 +506,7 @@ async function write(deps: AskDeps, bundle: unknown, sources: SourceItem[], fact
   for (let attempt = 1; attempt <= 2; attempt++) {
     let out: Answer;
     try {
-      out = cleanAnswer(await callJson(deps, system, messages, Answer, "meds_answer", deps.model.effort ?? "medium", 16_000), new Set(sources.map((x) => x.id)));
+      out = cleanAnswer(await callJson(deps, system, messages, Answer, "meds_answer", deps.model.effort ?? "low", 8_000), new Set(sources.map((x) => x.id)));
     } catch (error) {
       if (error instanceof BadJson && attempt === 1) {
         messages.push({ role: "assistant", content: error.text || "(empty)" }, { role: "user", content: "Reply only with the JSON object described." });
@@ -463,10 +560,11 @@ function cleanAnswer(a: Answer, ids: Set<string>): Answer {
   }
   return {
     summary: c(a.summary),
-    sections: a.sections.map((s) => ({ heading: c(s.heading), paragraphs: s.paragraphs.map((p) => ({ text: c(p.text), cites: [...new Set(p.cites)] })) })),
+    medicines: a.medicines.map((m) => ({ name: m.name, plain: c(m.plain), cites: [...new Set(m.cites)] })),
+    key_points: a.key_points.slice(0, 6).map((p) => ({ text: c(p.text), cites: [...new Set(p.cites)] })),
     comparison: a.comparison && { ...a.comparison, rows: a.comparison.rows.map((r) => ({ label: r.label, cells: r.cells.map((x) => ({ text: c(x.text), cites: [...new Set(x.cites)] })) })) },
-    questions: a.questions.map(c),
-    gaps: a.gaps.map(c)
+    questions: a.questions.slice(0, 5).map(c),
+    gaps: a.gaps.slice(0, 4).map(c)
   };
 }
 
@@ -475,14 +573,16 @@ function normNumber(n: string): string {
   return Number.isFinite(v) ? String(v) : n;
 }
 
-interface Check { where: string; text: string; cites: string[] | null } // null = may use any source
+interface Check { where: string; text: string; cites: string[] | null; words: number } // cites null = may use any source
 
 function pieces(a: Answer): Check[] {
-  const out: Check[] = [{ where: "summary", text: a.summary, cites: null }];
-  a.sections.forEach((s) => s.paragraphs.forEach((p, i) => out.push({ where: `"${s.heading}" paragraph ${i + 1}`, text: p.text, cites: p.cites })));
-  a.comparison?.rows.forEach((r) => r.cells.forEach((c, i) => out.push({ where: `table row "${r.label}", ${a.comparison!.columns[i] ?? `column ${i + 1}`}`, text: c.text, cites: c.cites })));
-  a.questions.forEach((q, i) => out.push({ where: `question ${i + 1}`, text: q, cites: null }));
-  a.gaps.forEach((g, i) => out.push({ where: `gap ${i + 1}`, text: g, cites: null }));
+  // words: the length limit, with room (the prompt asks for less).
+  const out: Check[] = [{ where: "summary", text: a.summary, cites: null, words: 60 }];
+  a.medicines.forEach((m) => out.push({ where: `the line for ${m.name}`, text: m.plain, cites: m.cites, words: 40 }));
+  a.key_points.forEach((p, i) => out.push({ where: `key point ${i + 1}`, text: p.text, cites: p.cites, words: 45 }));
+  a.comparison?.rows.forEach((r) => r.cells.forEach((c, i) => out.push({ where: `table row "${r.label}", ${a.comparison!.columns[i] ?? `column ${i + 1}`}`, text: c.text, cites: c.cites, words: 20 })));
+  a.questions.forEach((q, i) => out.push({ where: `question ${i + 1}`, text: q, cites: null, words: 40 }));
+  a.gaps.forEach((g, i) => out.push({ where: `gap ${i + 1}`, text: g, cites: null, words: 40 }));
   return out;
 }
 
@@ -504,6 +604,8 @@ function pieceIssues(c: Check, byId: Map<string, SourceItem>, facts: Fact[], all
   } else {
     for (const n of numbersIn(c.text)) if (!allNumbers.has(n) && !questionNumbers.has(n)) issues.push(`${c.where} uses the number ${n}, which isn't in any source`);
   }
+  const words = c.text.split(/\s+/).filter(Boolean).length;
+  if (words > c.words) issues.push(`${c.where} is ${words} words; keep it under ${Math.round(c.words * 0.7)}`);
   if (PRESCRIPTIVE.test(c.text)) issues.push(`${c.where} tells them what to do with a medicine ("${c.text.slice(0, 90)}"); turn it into a question for their doctor`);
   return issues;
 }
@@ -517,8 +619,6 @@ export function checkAnswer(a: Answer, sources: SourceItem[], facts: Fact[], que
   a.comparison?.rows.forEach((r) => {
     if (r.cells.length !== cols) issues.push(`table row "${r.label}" has ${r.cells.length} cells for ${cols} columns`);
   });
-  const cited = new Set(pieces(a).flatMap((c) => c.cites ?? []));
-  for (const f of facts) if (!cited.has(f.id)) issues.push(`${f.kind} ${f.id} (${f.title}${f.severity ? `, ${f.severity}` : ""}) isn't mentioned; every interaction, caution and allergy must be covered`);
   return issues;
 }
 
@@ -527,13 +627,12 @@ function scrub(a: Answer, sources: SourceItem[], facts: Fact[], question: string
   const byId = new Map(sources.map((s) => [s.id, s]));
   const allNumbers = new Set(sources.flatMap((s) => sourceNumbers(JSON.stringify(s.data))));
   const qn = new Set(numbersIn(question));
-  const ok = (text: string, cites: string[] | null) => pieceIssues({ where: "", text, cites: cites?.filter((id) => byId.has(id)) ?? null }, byId, facts, allNumbers, qn).length === 0;
+  const ok = (text: string, cites: string[] | null) => pieceIssues({ where: "", text, cites: cites?.filter((id) => byId.has(id)) ?? null, words: 1000 }, byId, facts, allNumbers, qn).length === 0;
   const keepSentences = (text: string, cites: string[] | null) => text.split(/(?<=[.!?])\s+/).filter((s) => ok(s, cites)).join(" ");
   return {
     summary: keepSentences(a.summary, null),
-    sections: a.sections
-      .map((s) => ({ heading: s.heading, paragraphs: s.paragraphs.map((p) => ({ text: keepSentences(p.text, p.cites), cites: p.cites.filter((id) => byId.has(id)) })).filter((p) => p.text) }))
-      .filter((s) => s.paragraphs.length),
+    medicines: a.medicines.map((m) => ({ name: m.name, plain: keepSentences(m.plain, m.cites), cites: m.cites.filter((id) => byId.has(id)) })).filter((m) => m.plain),
+    key_points: a.key_points.map((p) => ({ text: keepSentences(p.text, p.cites), cites: p.cites.filter((id) => byId.has(id)) })).filter((p) => p.text),
     comparison: a.comparison && {
       ...a.comparison,
       rows: a.comparison.rows.map((r) => ({ label: r.label, cells: r.cells.map((c) => (ok(c.text, c.cites) ? { ...c, cites: c.cites.filter((id) => byId.has(id)) } : { text: "—", cites: [] })) }))

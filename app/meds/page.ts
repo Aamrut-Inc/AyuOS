@@ -1,7 +1,7 @@
 import type { SQL } from "bun";
 import { agentRuntime } from "../../agent/index";
 import { escapeHtml as e, layout } from "../pages";
-import { askMedicines, type AskResult, type SourceItem } from "./ask";
+import { askMedicines, VERDICT_LABEL, type AskResult, type SourceItem, type Verdict } from "./ask";
 import { loadedSources } from "./interactions";
 import { medicineList, type Medicine } from "./list";
 import { displayName } from "./names";
@@ -29,6 +29,16 @@ const STYLE = `
   .med-muted { color:var(--muted, #667085); font-size:13.5px; }
   .med-cite { display:inline-block; min-width:16px; padding:0 4px; margin-left:3px; font-size:11px; line-height:16px; text-align:center; border-radius:6px; background:rgba(62,71,132,.1); color:#3e4784; text-decoration:none; vertical-align:super; }
   .med-summary { font-size:16px; }
+  .med-verdicts { display:grid; gap:10px; margin:14px 0; }
+  .med-verdict { border:1px solid rgba(0,0,0,.08); border-radius:14px; padding:12px 14px; }
+  .med-verdict-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; font-size:16px; }
+  .med-verdict p { margin:8px 0 0; }
+  .med-tag { font-size:13px; font-weight:600; padding:4px 10px; border-radius:999px; white-space:nowrap; }
+  .med-tag.serious { background:#fee4e2; color:#912018; } .med-tag.caution { background:#fef0c7; color:#93370d; }
+  .med-tag.minor { background:#eaecf0; color:#344054; } .med-tag.none { background:#dcfae6; color:#085d3a; } .med-tag.unknown { background:#f2f4f7; color:#667085; }
+  .med-reasons { margin:8px 0 0; padding-left:18px; font-size:13.5px; color:var(--muted, #667085); }
+  .med-points li { margin:6px 0; }
+  .med-details { margin-top:14px; } .med-details summary { cursor:pointer; font-weight:600; }
   .med-examples { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:13px; }
   .med-scroll { overflow-x:auto; }
   .med-compare td, .med-compare th { min-width:140px; }
@@ -39,6 +49,18 @@ const STYLE = `
 
 const SCRIPT = `
   document.querySelectorAll('[data-example]').forEach((b) => b.addEventListener('click', () => { const q = document.getElementById('med-q'); q.value = b.dataset.example; q.focus(); }));
+  const pending = document.getElementById('med-pending');
+  if (pending) {
+    const secs = document.getElementById('med-secs');
+    const poll = async () => {
+      try {
+        const r = await (await fetch('/medicines/ask/' + pending.dataset.job)).json();
+        if (r.status === 'running') { secs.textContent = r.seconds + ' s'; setTimeout(poll, 2000); }
+        else location.reload();
+      } catch { setTimeout(poll, 4000); }
+    };
+    poll();
+  }
   document.querySelectorAll('form[data-busy]').forEach((f) => f.addEventListener('submit', () => f.classList.add('busy')));
 `;
 
@@ -63,22 +85,62 @@ export async function handleMedsRequest(req: Request, url: URL): Promise<Respons
     await deleteTrial(sql, Number(del[1]));
     return Response.redirect(`${url.origin}/medicines#trials`, 303);
   }
+  // An answer takes 1–3 minutes, longer than a request may stay open: it runs
+  // as a background job and the page polls. The same question asked again
+  // (a double click, a browser retry) joins the running job.
   if (url.pathname === "/medicines" && req.method === "POST") {
     const form = await req.formData();
     const question = String(form.get("question") ?? "").trim().slice(0, 4000);
     if (!question) return html(await medicinesPage(sql, { checkError: "Type a question about a medicine." }), 400);
-    const models = await rt.models();
-    const model = { ...models.strong, effort: "medium" as const };
-    let answer: AskResult;
-    try {
-      answer = await askMedicines({ sql, guard: rt.guard, adapter: rt.adapter(model.provider), model, signal: req.signal }, { question });
-    } catch (error) {
-      return html(await medicinesPage(sql, { checkError: error instanceof Error ? error.message : String(error), question }));
-    }
-    return html(await medicinesPage(sql, { answer, question }));
+    const job = startJob(question, async () => {
+      const models = await rt.models();
+      const model = { ...models.strong, effort: "low" as const };
+      return askMedicines({ sql, guard: rt.guard, adapter: rt.adapter(model.provider), model }, { question });
+    });
+    return Response.redirect(`${url.origin}/medicines?ask=${job.id}`, 303);
+  }
+  const status = url.pathname.match(/^\/medicines\/ask\/([\w-]+)$/);
+  if (status && req.method === "GET") {
+    const job = jobs.get(status[1]!);
+    return Response.json(job ? { status: job.status, seconds: Math.round((Date.now() - job.started) / 1000) } : { status: "missing" });
+  }
+  if (url.pathname === "/medicines" && req.method === "GET" && url.searchParams.get("ask")) {
+    const job = jobs.get(url.searchParams.get("ask")!);
+    if (!job) return html(await medicinesPage(sql, { checkError: "That answer is no longer available (the app restarted). Ask again." }));
+    if (job.status === "running") return html(await medicinesPage(sql, { question: job.question, pending: job.id }));
+    if (job.status === "error") return html(await medicinesPage(sql, { question: job.question, checkError: job.error }));
+    return html(await medicinesPage(sql, { question: job.question, answer: job.result }));
   }
   if (url.pathname === "/medicines" && req.method === "GET") return html(await medicinesPage(sql, {}));
   return null;
+}
+
+interface Job {
+  id: string;
+  key: string;
+  question: string;
+  started: number;
+  status: "running" | "done" | "error";
+  result?: AskResult;
+  error?: string;
+}
+const jobs = new Map<string, Job>();
+const JOB_REUSE_MS = 10 * 60_000;
+const JOB_KEEP_MS = 2 * 60 * 60_000;
+
+function startJob(question: string, run: () => Promise<AskResult>): Job {
+  const key = question.toLowerCase().replace(/\s+/g, " ").trim();
+  for (const j of jobs.values()) {
+    if (Date.now() - j.started > JOB_KEEP_MS) jobs.delete(j.id);
+    else if (j.key === key && j.status !== "error" && (j.status === "running" || Date.now() - j.started < JOB_REUSE_MS)) return j;
+  }
+  const job: Job = { id: crypto.randomUUID(), key, question, started: Date.now(), status: "running" };
+  jobs.set(job.id, job);
+  run().then(
+    (result) => Object.assign(job, { status: "done", result }),
+    (error) => Object.assign(job, { status: "error", error: error instanceof Error ? error.message : String(error) })
+  );
+  return job;
 }
 
 function html(body: string, status = 200): Response {
@@ -87,6 +149,7 @@ function html(body: string, status = 200): Response {
 
 interface PageState {
   answer?: AskResult;
+  pending?: string; // job id still running
   question?: string;
   checkError?: string;
   trialError?: string;
@@ -114,7 +177,7 @@ async function medicinesPage(sql: SQL, state: PageState): Promise<string> {
     <div class="grid-3">
       <div class="span-2 stack">
         ${checkCard(state, sources.length > 0)}
-        ${state.answer ? answerCard(state.answer) : ""}
+        ${state.pending ? pendingCard(state.pending) : state.answer ? answerCard(state.answer) : ""}
         ${trialsCard(trials, state.trialError)}
       </div>
       <div class="stack">
@@ -140,7 +203,7 @@ function checkCard(state: PageState, ready: boolean): string {
       <form method="post" action="/medicines" class="med-form" data-busy>
         <label class="field wide">Your question<textarea name="question" id="med-q" required maxlength="4000" rows="4" placeholder="e.g. Can I take ibuprofen with my current medicines?">${e(state.question ?? "")}</textarea></label>
         <div class="wide med-examples">${EXAMPLES.map((x) => `<button type="button" class="textbtn" data-example="${e(x)}">${e(x.length > 70 ? x.slice(0, 68) + "…" : x)}</button>`).join("")}</div>
-        <div class="wide"><button class="btn" type="submit">Ask</button> <span class="med-checking med-muted">Reading labels, studies and your record… this can take 1–2 minutes.</span></div>
+        <div class="wide"><button class="btn" type="submit">Ask</button> <span class="med-checking med-muted">Starting…</span></div>
       </form>
       ${state.checkError ? `<p class="med-warn">${e(state.checkError)}</p>` : ""}
     </section>`;
@@ -148,6 +211,20 @@ function checkCard(state: PageState, ready: boolean): string {
 
 function sevBadge(severity: string | null): string {
   return severity ? `<span class="med-sev ${e(severity)}">${e(severity)}</span>` : `<span class="med-sev shared">Shared effect</span>`;
+}
+
+function pendingCard(id: string): string {
+  return `
+    <section class="card" id="med-pending" data-job="${e(id)}">
+      <div class="card-label"><span>Working on it</span><span id="med-secs"></span></div>
+      <p>Checking interactions, FDA labels, studies and your record. This usually takes 1–2 minutes; the answer appears here by itself.</p>
+    </section>`;
+}
+
+const TAG_ICON: Record<string, string> = { serious: "●", caution: "▲", minor: "■", none: "✓", unknown: "?" };
+
+function tag(v: Verdict): string {
+  return `<span class="med-tag ${v.level}"><span aria-hidden="true">${TAG_ICON[v.level]}</span> ${e(VERDICT_LABEL[v.level])}</span>`;
 }
 
 function answerCard(a: AskResult): string {
@@ -161,12 +238,25 @@ function answerCard(a: AskResult): string {
     return `<a class="med-cite" href="#src-${n}" title="${e(byId.get(id)!.title)}">${n}</a>`;
   }).join("");
 
-  const severe = a.facts.filter((f) => f.kind === "interaction" && f.severity === "Severe");
-  const sections = (ans?.sections ?? []).map((s) => `<h3>${e(s.heading)}</h3>${s.paragraphs.map((p) => `<p>${e(p.text)}${cite(p.cites)}</p>`).join("")}`).join("");
+  const plainFor = (name: string) => ans?.medicines.find((m) => m.name.toLowerCase() === name.toLowerCase())
+    ?? ans?.medicines.find((m) => m.name.toLowerCase().includes(name.toLowerCase()) || name.toLowerCase().includes(m.name.toLowerCase()));
+  const verdicts = a.verdicts.map((v) => {
+    const plain = plainFor(v.medicine);
+    const reasons = v.reasons.slice(0, 3).map((r) => `<li>${e(r.text)}${cite([r.factId])}</li>`).join("");
+    const more = v.reasons.length > 3 ? `<li class="med-muted">and ${v.reasons.length - 3} more below</li>` : "";
+    return `<div class="med-verdict">
+      <div class="med-verdict-head"><strong>${e(displayName(v.medicine))}</strong>${tag(v)}</div>
+      ${plain ? `<p>${e(plain.plain)}${cite(plain.cites)}</p>` : ""}
+      ${reasons ? `<ul class="med-reasons">${reasons}${more}</ul>` : v.note ? `<p class="med-muted">${e(v.note)}</p>` : ""}
+    </div>`;
+  }).join("");
+
+  const points = ans?.key_points.length ? `<h3>Key points</h3><ul class="med-points">${ans.key_points.map((p) => `<li>${e(p.text)}${cite(p.cites)}</li>`).join("")}</ul>` : "";
   const table = ans?.comparison && ans.comparison.columns.length ? `
     <h3>${e(ans.comparison.title)}</h3>
     <div class="med-scroll"><table class="med-list med-compare"><thead><tr><th></th>${ans.comparison.columns.map((c) => `<th>${e(c)}</th>`).join("")}</tr></thead>
     <tbody>${ans.comparison.rows.map((r) => `<tr><th>${e(r.label)}</th>${r.cells.map((c) => `<td>${e(c.text)}${cite(c.cites)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : "";
+  const questions = ans?.questions.length ? `<h3>Ask your doctor or pharmacist</h3><ul>${ans.questions.map((q) => `<li>${e(q)}</li>`).join("")}</ul>` : "";
 
   const facts = a.facts.map((f) => {
     const d = f.detail as any;
@@ -177,27 +267,28 @@ function answerCard(a: AskResult): string {
     if (f.kind === "caution") return `<div class="med-fact"><h4>${e(displayName(f.title))}${cite([f.id])}</h4><div class="med-src">${e(d.statement)}</div></div>`;
     return `<div class="med-fact"><h4>${e(f.title)}${cite([f.id])}</h4><div class="med-src">${d.reactions ? `Reactions recorded: ${e(d.reactions)}` : ""}</div></div>`;
   }).join("");
-
-  const questions = ans?.questions.length ? `<h3>Questions to ask your doctor or pharmacist</h3><ul>${ans.questions.map((q) => `<li>${e(q)}</li>`).join("")}</ul>` : "";
-  const gaps = ans?.gaps.length ? `<h3>What these sources couldn't answer</h3><ul class="med-muted">${ans.gaps.map((g) => `<li>${e(g)}</li>`).join("")}</ul>` : "";
+  const gaps = ans?.gaps.length ? `<h4>What the sources couldn't answer</h4><ul class="med-muted">${ans.gaps.map((g) => `<li>${e(g)}</li>`).join("")}</ul>` : "";
+  const against = a.checkedAgainst.length
+    ? `Checked against your medicines: ${a.checkedAgainst.map((m) => e(m)).join(", ")}; sources: ${a.dataSources.map((s) => e(s.title)).join(", ")}, FDA labels, PubMed.`
+    : "No current medicines on record, so no interaction check was possible.";
   const sourceList = order.map((id, i) => sourceLine(byId.get(id)!, i + 1)).join("");
-  const meds = a.medicines.filter((m) => m.ingredients.length).map((m) => displayName(m.name)).join(", ");
 
   return `
     <section class="card">
-      <div class="card-label"><span>${meds ? e(meds) : "Answer"}</span><span>${(a.ms / 1000).toFixed(0)} s</span></div>
-      ${severe.length ? `<div class="med-warn"><strong>Severe interaction${severe.length > 1 ? "s" : ""}:</strong> ${severe.map((f) => e(f.title)).join("; ")}. Talk to your doctor or pharmacist before combining these.</div>` : ""}
-      ${ans?.summary ? `<p class="med-summary">${e(ans.summary)}</p>` : `<p class="med-warn">The answer couldn't be written. The facts found are below.</p>`}
-      ${sections}
+      <div class="card-label"><span>Answer</span><span>${(a.ms / 1000).toFixed(0)} s</span></div>
+      ${ans?.summary ? `<p class="med-summary">${e(ans.summary)}</p>` : `<p class="med-warn">The explanation couldn't be written. The tags and facts below are from the sources.</p>`}
+      ${verdicts ? `<div class="med-verdicts">${verdicts}</div>` : ""}
+      ${points}
       ${table}
-      ${facts ? `<h3>Interactions and cautions found by AyuOS</h3>${facts}` : a.checkedAgainst.length ? `<p class="med-muted">No interactions found with your current medicines (${a.checkedAgainst.map((m) => e(m)).join(", ")}) in ${a.dataSources.map((s) => e(s.title)).join(" and ")}. That doesn't prove a combination is safe.</p>` : `<p class="med-muted">No current medicines on record, so no interaction check was possible.</p>`}
       ${questions}
-      ${gaps}
-      ${a.noData.length ? `<p class="med-muted">No interaction data for ${a.noData.map((n) => e(displayName(n))).join(", ")} in the interaction sources (it may be newer than them).</p>` : ""}
-      ${a.warnings.length ? `<p class="med-muted">${a.warnings.map((w) => e(w)).join(" ")}</p>` : ""}
-      <p><strong>Discuss this with your doctor or pharmacist.</strong></p>
-      ${sourceList ? `<h3>Sources</h3><ol class="med-sources">${sourceList}</ol>` : ""}
-      ${a.checkIssues.length ? `<details class="med-muted"><summary>Answer checks (${a.checkIssues.length})</summary><ul>${a.checkIssues.map((i) => `<li>${e(i)}</li>`).join("")}</ul></details>` : ""}
+      <p class="med-muted">${against} Discuss this with your doctor or pharmacist.</p>
+      <details class="med-details"><summary>Details and sources</summary>
+        ${facts ? `<h4>Interactions and cautions</h4>${facts}` : ""}
+        ${gaps}
+        ${a.warnings.length ? `<p class="med-muted">${a.warnings.map((w) => e(w)).join(" ")}</p>` : ""}
+        ${sourceList ? `<h4>Sources</h4><ol class="med-sources">${sourceList}</ol>` : ""}
+        ${a.checkIssues.length ? `<p class="med-muted">Answer checks: ${a.checkIssues.map((i) => e(i)).join("; ")}</p>` : ""}
+      </details>
     </section>`;
 }
 
