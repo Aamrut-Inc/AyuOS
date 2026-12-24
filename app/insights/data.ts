@@ -15,9 +15,10 @@ export interface GlucoseData {
   // Insulin, carbs and fingersticks logged in the same 14 days.
   events: { t: number; kind: "insulin_dose" | "carbs_intake" | "blood_glucose"; value: number; unit: string; context: string | null }[];
   // Last 12 weeks, Monday-start.
-  weeks: { week: string; inRange: number; n: number; days: number }[];
-  // Per local day, for streaks: share of readings in 70–180.
-  days: { day: string; inRange: number; n: number }[];
+  // Counts of readings: in 70–180, below 70, above 180, all.
+  weeks: { week: string; inRange: number; low: number; high: number; n: number; days: number }[];
+  // Per local day, for streaks and the weekly lows/highs.
+  days: { day: string; inRange: number; low: number; high: number; n: number }[];
 }
 
 export interface LabSeries {
@@ -127,17 +128,20 @@ async function loadGlucose(sql: SQL): Promise<GlucoseData | null> {
       WITH blocks AS (
         SELECT date_bin('15 minutes', ts, TIMESTAMPTZ '2000-01-01 00:00:00+00') AS block,
                count(*) FILTER (WHERE value BETWEEN 70 AND 180)::int AS in_range,
+               count(*) FILTER (WHERE value < 70)::int AS low,
+               count(*) FILTER (WHERE value > 180)::int AS high,
                count(*)::int AS n
         FROM timeseries.readings
         WHERE metric_type = 'cgm_glucose' AND source_provider = ${provider}
           AND ts > ${lastTs}::timestamptz - interval '200 days'
         GROUP BY 1
       )
-      SELECT agent.local_ts(block)::date::text AS day, sum(in_range)::int AS in_range, sum(n)::int AS n
+      SELECT agent.local_ts(block)::date::text AS day, sum(in_range)::int AS in_range,
+             sum(low)::int AS low, sum(high)::int AS high, sum(n)::int AS n
       FROM blocks GROUP BY 1 ORDER BY 1`
   ]);
 
-  const dayRows = days.map((r: any) => ({ day: r.day as string, inRange: r.in_range as number, n: r.n as number }));
+  const dayRows = days.map((r: any) => ({ day: r.day as string, inRange: r.in_range as number, low: r.low as number, high: r.high as number, n: r.n as number }));
   return {
     provider,
     lastT: Number(last.t),
@@ -149,13 +153,15 @@ async function loadGlucose(sql: SQL): Promise<GlucoseData | null> {
 }
 
 // Monday-start weeks from per-day counts.
-export function weeksFromDays(days: { day: string; inRange: number; n: number }[]): GlucoseData["weeks"] {
+export function weeksFromDays(days: GlucoseData["days"]): GlucoseData["weeks"] {
   const weeks = new Map<string, GlucoseData["weeks"][number]>();
   for (const d of days) {
     const ms = dayMs(d.day);
     const monday = dayStr(ms - ((new Date(ms).getUTCDay() + 6) % 7) * DAY_MS);
-    const w = weeks.get(monday) ?? { week: monday, inRange: 0, n: 0, days: 0 };
+    const w = weeks.get(monday) ?? { week: monday, inRange: 0, low: 0, high: 0, n: 0, days: 0 };
     w.inRange += d.inRange;
+    w.low += d.low;
+    w.high += d.high;
     w.n += d.n;
     w.days += 1;
     weeks.set(monday, w);

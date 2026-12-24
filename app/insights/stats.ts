@@ -138,3 +138,90 @@ export function streaks(days: { day: string; met: boolean }[], today: string): S
   const current = last && last.met && dayMs(today) - dayMs(last.day) <= DAY_MS ? run : 0;
   return { longest, longestEnd, current };
 }
+
+export interface GlucoseEpisode {
+  kind: "low" | "high";
+  start: number;
+  // First reading back in range, or the last reading out of range if the
+  // sensor stopped.
+  end: number;
+  minutes: number;
+  // Lowest reading of a low, highest of a high.
+  extreme: number;
+  // Reached below 54 (a low) or above 250 (a high).
+  severe: boolean;
+}
+
+// Spells out of range, after the international consensus on CGM endpoints
+// (Battelino et al., 2023): at least 15 minutes below 70 or above 180, and
+// it only ends after 15 minutes back in range. A gap in the readings longer
+// than `maxGapMinutes` ends a spell too, so a sensor change isn't counted.
+export function glucoseEpisodes(
+  readings: { t: number; v: number }[],
+  opts: { low?: number; high?: number; minMinutes?: number; maxGapMinutes?: number } = {}
+): GlucoseEpisode[] {
+  const low = opts.low ?? 70;
+  const high = opts.high ?? 180;
+  const minMs = (opts.minMinutes ?? 15) * 60_000;
+  const maxGap = (opts.maxGapMinutes ?? 20) * 60_000;
+  const out: GlucoseEpisode[] = [];
+  for (const kind of ["low", "high"] as const) {
+    const isOut = (v: number) => (kind === "low" ? v < low : v > high);
+    const runs: GlucoseEpisode[] = [];
+    let cur: GlucoseEpisode | null = null;
+    for (let i = 0; i < readings.length; i++) {
+      const r = readings[i];
+      const next = readings[i + 1];
+      if (!isOut(r.v)) continue;
+      if (!cur) cur = { kind, start: r.t, end: r.t, minutes: 0, extreme: r.v, severe: false };
+      cur.extreme = kind === "low" ? Math.min(cur.extreme, r.v) : Math.max(cur.extreme, r.v);
+      const continues = next && next.t - r.t <= maxGap;
+      if (continues && isOut(next.v)) continue;
+      cur.end = continues ? next.t : r.t;
+      runs.push(cur);
+      cur = null;
+    }
+    // Join runs with less than the minimum back in range between them.
+    const merged: GlucoseEpisode[] = [];
+    for (const run of runs) {
+      const prev = merged.at(-1);
+      if (prev && run.start - prev.end < minMs && run.start - prev.end <= maxGap) {
+        prev.end = run.end;
+        prev.extreme = kind === "low" ? Math.min(prev.extreme, run.extreme) : Math.max(prev.extreme, run.extreme);
+      } else merged.push({ ...run });
+    }
+    for (const ep of merged) {
+      ep.minutes = Math.round((ep.end - ep.start) / 60_000);
+      ep.severe = kind === "low" ? ep.extreme < 54 : ep.extreme > 250;
+      if (ep.end - ep.start >= minMs) out.push(ep);
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
+export interface Deviation {
+  day: string;
+  value: number;
+  // Mean and spread of the `windowDays` days before this one (not including it).
+  baseline: number;
+  sd: number;
+  // value - baseline
+  diff: number;
+}
+
+// Each day compared with the person's own recent normal: the mean and
+// standard deviation of the previous `windowDays` days. Days without enough
+// history behind them (`minDays`) are left out rather than guessed.
+export function baselineDeviations(rows: { day: string; value: number }[], windowDays = 28, minDays = 14): Deviation[] {
+  const out: Deviation[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const t = dayMs(rows[i].day);
+    const past: number[] = [];
+    for (let j = i - 1; j >= 0 && dayMs(rows[j].day) >= t - windowDays * DAY_MS; j--) past.push(rows[j].value);
+    if (past.length < minDays) continue;
+    const m = mean(past)!;
+    const sd = Math.sqrt(past.reduce((a, v) => a + (v - m) ** 2, 0) / (past.length - 1));
+    out.push({ day: rows[i].day, value: rows[i].value, baseline: m, sd, diff: rows[i].value - m });
+  }
+  return out;
+}

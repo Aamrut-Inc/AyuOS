@@ -9,6 +9,17 @@ const DEFAULT_W = 640;
 const W = DEFAULT_W;
 const PAD = { top: 12, right: 40, bottom: 26, left: 44 };
 
+// Hover tag: a bold reading and a muted date line. The page script
+// (TIP_SCRIPT) shows it for any element with data-tip.
+export interface Tip {
+  v: string;
+  d?: string;
+}
+
+export function tipAttrs(t: Tip): string {
+  return ` data-tip="${e(t.v)}"${t.d ? ` data-sub="${e(t.d)}"` : ""}`;
+}
+
 export interface Tick {
   v: number;
   label: string;
@@ -23,8 +34,8 @@ export interface Series {
   dashed?: boolean;
   // Break the line where consecutive points are further apart than this.
   gap?: number;
-  // Hover text per point (dots only).
-  titles?: string[];
+  // Hover tag per point (dots only); usually spec.hover is the better fit.
+  tips?: Tip[];
 }
 
 export interface LineChartSpec {
@@ -41,10 +52,12 @@ export interface LineChartSpec {
   refLines?: { y: number; label: string }[];
   series: Series[];
   // Events drawn as ticks along the bottom (insulin, carbs).
-  markers?: { x: number; color: string; title: string }[];
+  markers?: { x: number; color: string; tip: Tip }[];
+  // Hover anywhere in the plot snaps to the nearest x and rings each y.
+  hover?: { x: number; ys: number[]; tip: Tip }[];
 }
 
-const e = escapeHtml;
+const e = (v: string) => escapeHtml(v);
 const f = (n: number) => (Math.round(n * 10) / 10).toString();
 
 function scale(d0: number, d1: number, r0: number, r1: number) {
@@ -99,19 +112,35 @@ export function lineChart(spec: LineChartSpec): string {
   for (const s of spec.series) {
     const pts = s.points.map(([x, y]) => [x, clampY(y)] as Point);
     if (s.style === "dots") {
-      pts.forEach(([x, y], i) => {
-        const title = s.titles?.[i];
-        parts.push(`<circle cx="${f(sx(x))}" cy="${f(sy(y))}" r="${s.width ?? 2.6}" style="fill:${s.color}">${title ? `<title>${e(title)}</title>` : ""}</circle>`);
-      });
+      if (s.tips) continue; // drawn above the hover strips
+      pts.forEach(([x, y]) => parts.push(`<circle cx="${f(sx(x))}" cy="${f(sy(y))}" r="${s.width ?? 2.6}" style="fill:${s.color}"/>`));
     } else if (pts.length) {
       parts.push(
         `<path d="${path(pts, sx, sy, s.gap)}" style="fill:none;stroke:${s.color};stroke-width:${s.width ?? 2};stroke-linejoin:round;stroke-linecap:round${s.dashed ? ";stroke-dasharray:4 4" : ""}"/>`
       );
     }
   }
+  // Invisible strips, one per hover point, reaching halfway to its
+  // neighbours: so the nearest point wins wherever the pointer is.
+  const hov = [...(spec.hover ?? [])].sort((a, b) => a.x - b.x);
+  hov.forEach((h, i) => {
+    const cx = sx(h.x);
+    const x0 = i === 0 ? PAD.left : (sx(hov[i - 1].x) + cx) / 2;
+    const x1 = i === hov.length - 1 ? W - PAD.right : (cx + sx(hov[i + 1].x)) / 2;
+    const cy = h.ys.map((y) => f(sy(clampY(y)))).join(",");
+    parts.push(
+      `<rect class="hov" x="${f(x0)}" y="${PAD.top}" width="${f(Math.max(0.5, x1 - x0))}" height="${H - PAD.top - PAD.bottom}" data-cx="${f(cx)}" data-cy="${cy}"${tipAttrs(h.tip)}/>`
+    );
+  });
+  for (const s of spec.series) {
+    if (s.style !== "dots" || !s.tips) continue;
+    s.points.forEach(([x, y], i) =>
+      parts.push(`<circle cx="${f(sx(x))}" cy="${f(sy(clampY(y)))}" r="${s.width ?? 2.6}" style="fill:${s.color}"${tipAttrs(s.tips![i])}/>`)
+    );
+  }
   for (const m of spec.markers ?? []) {
     const x = f(sx(m.x));
-    parts.push(`<line x1="${x}" x2="${x}" y1="${H - PAD.bottom - 10}" y2="${H - PAD.bottom}" style="stroke:${m.color};stroke-width:3;stroke-linecap:round"><title>${e(m.title)}</title></line>`);
+    parts.push(`<line x1="${x}" x2="${x}" y1="${H - PAD.bottom - 10}" y2="${H - PAD.bottom}" style="stroke:${m.color};stroke-width:4;stroke-linecap:round"${tipAttrs(m.tip)}/>`);
   }
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${e(spec.label)}" class="chart">${parts.join("")}</svg>`;
 }
@@ -131,41 +160,11 @@ export function legend(items: { label: string; color: string; kind?: "line" | "d
 }
 
 // One horizontal bar split into parts (time in ranges).
-export function stackedBar(parts: { label: string; value: number; color: string; title: string }[]): string {
+export function stackedBar(parts: { label: string; value: number; color: string; tip: Tip }[]): string {
   return `<div class="stack">${parts
     .filter((p) => p.value > 0)
-    .map((p) => `<span style="flex:${p.value};background:${p.color}" title="${e(p.title)}"></span>`)
+    .map((p) => `<span style="flex:${p.value};background:${p.color}"${tipAttrs(p.tip)}></span>`)
     .join("")}</div>`;
-}
-
-export function barChart(spec: {
-  label: string;
-  bars: { label: string; value: number; title: string; color: string }[];
-  max: number;
-  goal?: { value: number; label: string };
-  format: (v: number) => string;
-}): string {
-  const H = 180;
-  const n = spec.bars.length || 1;
-  const slot = (W - PAD.left - PAD.right) / n;
-  const sy = scale(0, spec.max, H - PAD.bottom, PAD.top);
-  const parts: string[] = [];
-  for (const t of [0, spec.max / 2, spec.max]) {
-    parts.push(`<line x1="${PAD.left}" x2="${W - PAD.right}" y1="${f(sy(t))}" y2="${f(sy(t))}" class="grid"/>`);
-    parts.push(`<text x="${PAD.left - 6}" y="${f(sy(t))}" class="ylab">${e(spec.format(t))}</text>`);
-  }
-  spec.bars.forEach((b, i) => {
-    const x = PAD.left + i * slot + slot * 0.18;
-    const y = sy(Math.min(spec.max, b.value));
-    parts.push(`<rect x="${f(x)}" y="${f(y)}" width="${f(slot * 0.64)}" height="${f(H - PAD.bottom - y)}" rx="3" style="fill:${b.color}"><title>${e(b.title)}</title></rect>`);
-    if (n <= 16 || i % 2 === 0) parts.push(`<text x="${f(x + slot * 0.32)}" y="${H - 8}" class="xlab">${e(b.label)}</text>`);
-  });
-  if (spec.goal) {
-    const y = f(sy(spec.goal.value));
-    parts.push(`<line x1="${PAD.left}" x2="${W - PAD.right}" y1="${y}" y2="${y}" class="ref"/>`);
-    parts.push(`<text x="${W - PAD.right + 4}" y="${y}" class="reflab">${e(spec.goal.label)}</text>`);
-  }
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${e(spec.label)}" class="chart">${parts.join("")}</svg>`;
 }
 
 // GitHub-style grid: one column per week, Monday at the top.
@@ -173,7 +172,7 @@ export function calendar(spec: {
   label: string;
   end: string;
   weeks: number;
-  cell: (day: string) => { level: number; title: string } | null;
+  cell: (day: string) => { level: number; tip: Tip } | null;
 }): string {
   const size = 12;
   const gapPx = 3;
@@ -196,7 +195,7 @@ export function calendar(spec: {
       const day = new Date(ms).toISOString().slice(0, 10);
       const c = spec.cell(day);
       parts.push(
-        `<rect x="${left + w * (size + gapPx)}" y="${top + d * (size + gapPx)}" width="${size}" height="${size}" rx="2.5" class="lvl${c ? c.level : "-none"}"><title>${e(c ? c.title : `${day}: no data`)}</title></rect>`
+        `<rect x="${left + w * (size + gapPx)}" y="${top + d * (size + gapPx)}" width="${size}" height="${size}" rx="2.5" class="lvl${c ? c.level : "-none"}"${tipAttrs(c ? c.tip : { v: "No data", d: shortDate(day) })}/>`
       );
     }
   }
@@ -260,3 +259,93 @@ export function shortDate(day: string): string {
   const d = new Date(`${day}T00:00:00Z`);
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
+
+// One row per day, the 24 hours across: each spell out of range drawn where
+// it happened, so a pattern by time of day (lows every night at 3am, highs
+// after lunch) shows up as a column. Spells across midnight are split.
+export function episodeMap(spec: {
+  label: string;
+  days: string[];
+  // Days that have readings at all; the rest get a dashed "no data" track.
+  covered: Set<string>;
+  spans: { start: number; end: number; color: string; tip: Tip }[];
+  width?: number;
+}): string {
+  const W = spec.width ?? DEFAULT_W;
+  const left = 58;
+  const right = 12;
+  const top = 6;
+  const row = 18;
+  const H = top + spec.days.length * row + 22;
+  const sx = scale(0, DAY_MS, left, W - right);
+  const index = new Map(spec.days.map((d, i) => [d, i]));
+  const parts: string[] = [];
+  for (const h of [0, 3, 6, 9, 12, 15, 18, 21, 24]) {
+    const x = f(sx(h * 3_600_000));
+    parts.push(`<line x1="${x}" x2="${x}" y1="${top}" y2="${top + spec.days.length * row}" class="grid"/>`);
+    parts.push(`<text x="${x}" y="${H - 6}" class="xlab">${e(hourLabel(h))}</text>`);
+  }
+  spec.days.forEach((day, i) => {
+    const y = top + i * row + row / 2;
+    const d = new Date(`${day}T00:00:00Z`);
+    const label = `${d.toLocaleString("en", { weekday: "short", timeZone: "UTC" })} ${d.getUTCDate()}`;
+    parts.push(`<text x="${left - 8}" y="${f(y)}" class="ylab">${e(label)}</text>`);
+    parts.push(
+      `<line x1="${left}" x2="${W - right}" y1="${f(y)}" y2="${f(y)}" class="${spec.covered.has(day) ? "track" : "track none"}"${spec.covered.has(day) ? "" : tipAttrs({ v: "No readings", d: shortDate(day) })}/>`
+    );
+  });
+  for (const s of spec.spans) {
+    // Split at each midnight it crosses.
+    let from = s.start;
+    while (from < s.end) {
+      const midnight = Math.floor(from / DAY_MS) * DAY_MS;
+      const to = Math.min(s.end, midnight + DAY_MS);
+      const i = index.get(new Date(midnight).toISOString().slice(0, 10));
+      if (i !== undefined) {
+        const x0 = sx(from - midnight);
+        const x1 = Math.max(sx(to - midnight), x0 + 3);
+        parts.push(
+          `<rect x="${f(x0)}" y="${f(top + i * row + 3)}" width="${f(x1 - x0)}" height="${row - 6}" rx="3" style="fill:${s.color}"${tipAttrs(s.tip)}/>`
+        );
+      }
+      from = to;
+    }
+  }
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${e(spec.label)}" class="chart">${parts.join("")}</svg>`;
+}
+
+// Shared by every chart on the page: one floating tag, filled from the
+// hovered element's data-tip / data-sub, and rings on line charts at the
+// snapped point (data-cx / data-cy, in the SVG's own units).
+export const TIP_SCRIPT = `(() => {
+  const tip = document.createElement("div");
+  tip.className = "tip";
+  document.body.appendChild(tip);
+  let rings = [];
+  const hide = () => { rings.forEach((r) => r.remove()); rings = []; tip.classList.remove("on"); };
+  const place = (ev) => {
+    const r = tip.getBoundingClientRect();
+    let x = ev.clientX + 14, y = ev.clientY - r.height - 10;
+    if (x + r.width > innerWidth - 8) x = ev.clientX - r.width - 14;
+    if (y < 8) y = ev.clientY + 18;
+    tip.style.left = x + "px"; tip.style.top = y + "px";
+  };
+  document.addEventListener("pointerover", (ev) => {
+    hide();
+    const el = ev.target.closest && ev.target.closest("[data-tip]");
+    if (!el) return;
+    tip.replaceChildren();
+    const b = document.createElement("b"); b.textContent = el.dataset.tip; tip.append(b);
+    if (el.dataset.sub) { const s = document.createElement("span"); s.textContent = el.dataset.sub; tip.append(s); }
+    if (el.dataset.cx && el.ownerSVGElement) {
+      for (const cy of el.dataset.cy.split(",")) {
+        const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+        c.setAttribute("cx", el.dataset.cx); c.setAttribute("cy", cy); c.setAttribute("r", "4.5"); c.setAttribute("class", "ring");
+        el.ownerSVGElement.appendChild(c); rings.push(c);
+      }
+    }
+    tip.classList.add("on");
+    place(ev);
+  });
+  document.addEventListener("pointermove", (ev) => { if (tip.classList.contains("on")) place(ev); });
+})();`;

@@ -3,7 +3,7 @@ import { chooseCharts, primaryProvider } from "./choose";
 import type { InsightsData } from "./data";
 import { computeMilestones } from "./milestones";
 import { renderInsights } from "./page";
-import { DAY_MS, dailyProfile, dayMs, dayStr, gmi, rollingMean, streaks, timeInRanges } from "./stats";
+import { DAY_MS, baselineDeviations, dailyProfile, dayMs, dayStr, glucoseEpisodes, gmi, rollingMean, streaks, timeInRanges } from "./stats";
 import { niceTicks } from "./svg";
 
 // Synthetic data only: no database, no real person.
@@ -24,12 +24,14 @@ const daysBack = (end: string, count: number) => Array.from({ length: count }, (
 function withGlucose(data: InsightsData, days: number, value = (i: number) => 100 + (i % 12) * 10): InsightsData {
   const lastT = dayMs(data.today) + 12 * 3_600_000;
   const readings = Array.from({ length: days * 288 }, (_, i) => ({ t: lastT - (days * 288 - 1 - i) * 300_000, v: value(i) }));
-  const byDay = new Map<string, { inRange: number; n: number }>();
+  const byDay = new Map<string, { inRange: number; low: number; high: number; n: number }>();
   for (const r of readings) {
     const d = dayStr(r.t);
-    const cur = byDay.get(d) ?? { inRange: 0, n: 0 };
+    const cur = byDay.get(d) ?? { inRange: 0, low: 0, high: 0, n: 0 };
     cur.n++;
     if (r.v >= 70 && r.v <= 180) cur.inRange++;
+    else if (r.v < 70) cur.low++;
+    else cur.high++;
     byDay.set(d, cur);
   }
   return {
@@ -82,11 +84,11 @@ test("a person with no data gets no charts, only what to connect", () => {
 
 test("a CGM wearer sees glucose first; three days is too few for the profile", () => {
   const three = chooseCharts(withGlucose(empty(), 3));
-  expect(three.shown.map((s) => s.id)).toEqual(["glucose_day"]);
+  expect(three.shown.map((s) => s.id)).toEqual(["glucose_day", "glucose_episodes"]);
   expect(three.locked.find((l) => l.id === "glucose_profile")?.unlock).toContain("at least 5 days");
 
   const twoWeeks = chooseCharts(withGlucose(empty(), 14));
-  expect(twoWeeks.shown.map((s) => s.id).slice(0, 2)).toEqual(["glucose_day", "glucose_profile"]);
+  expect(twoWeeks.shown.map((s) => s.id).slice(0, 3)).toEqual(["glucose_day", "glucose_episodes", "glucose_profile"]);
 });
 
 test("labs need two dates; a test that came back into range is a milestone", () => {
@@ -124,7 +126,7 @@ test("sleep follows the tracker still in use, and two trackers unlock the compar
   expect(ids).toContain("device_compare");
   expect(ids).toContain("streak_calendar");
   const html = renderInsights(data);
-  expect(html).toContain("Latest 90 days of Whoop data");
+  expect(html).toContain("Whoop, last 90 days");
   expect(html).toContain("more sleep counted by Oura");
   expect(html).not.toContain("couldn't be drawn");
 });
@@ -148,15 +150,50 @@ test("every chart renders on full synthetic data without an error", () => {
     sources: ["oura", "dexcom"]
   };
   data.glucose!.weeks = [
-    { week: "2026-11-09", inRange: 800, n: 1000, days: 7 },
-    { week: "2026-11-16", inRange: 700, n: 1000, days: 7 },
-    { week: "2026-11-23", inRange: 900, n: 1000, days: 7 }
+    { week: "2026-11-09", inRange: 800, low: 30, high: 170, n: 1000, days: 7 },
+    { week: "2026-11-16", inRange: 700, low: 50, high: 250, n: 1000, days: 7 },
+    { week: "2026-11-23", inRange: 900, low: 10, high: 90, n: 1000, days: 7 }
   ];
   const html = renderInsights(data);
-  for (const id of ["glucose_day", "glucose_profile", "glucose_weeks", "sleep_trend", "heart_trend", "streak_calendar"]) {
+  for (const id of ["glucose_day", "glucose_episodes", "glucose_profile", "glucose_weeks", "sleep_trend", "heart_trend", "streak_calendar"]) {
     expect(html).toContain(`id="${id}"`);
   }
   expect(html).not.toContain("couldn't be drawn");
   expect(html).not.toContain("NaN");
   expect(computeMilestones(data).map((m) => m.title)).toContain("Resting heart rate down 3 bpm");
+});
+
+test("stats: a low counts after 15 minutes and ends after 15 minutes back in range", () => {
+  const at = (min: number, v: number) => ({ t: min * 60_000, v });
+  // 5-minute readings: 10 min low (too short), then a 20 min low with a
+  // 5-minute blip back in range (one spell), then a long high.
+  const values = [100, 65, 66, 100, 100, 100, 60, 52, 100, 64, 66, 100, 100, 100, 100, 200, 260, 210, 190, 185, 100];
+  const eps = glucoseEpisodes(values.map((v, i) => at(i * 5, v)));
+  expect(eps.map((e) => [e.kind, e.start / 60_000, e.minutes, e.extreme, e.severe])).toEqual([
+    ["low", 30, 25, 52, true],
+    ["high", 75, 25, 260, true]
+  ]);
+  // A sensor gap ends a spell instead of stretching it.
+  expect(glucoseEpisodes([at(0, 60), at(5, 60), at(120, 60), at(125, 100)]).length).toBe(0);
+});
+
+test("stats: deviations compare each day with the four weeks before it", () => {
+  const rows = daysBack("2026-12-05", 30).map((day, i) => ({ day, value: i < 29 ? 60 + (i % 2) : 70 }));
+  const devs = baselineDeviations(rows);
+  // The first 14 days have no baseline yet.
+  expect(devs[0].day).toBe(rows[14].day);
+  const last = devs.at(-1)!;
+  expect(last.baseline).toBeCloseTo(60.5, 1);
+  expect(last.diff).toBeCloseTo(9.5, 1);
+  expect(Math.abs(last.diff)).toBeGreaterThan(last.sd);
+});
+
+test("the out-of-range chart lists each spell with its time", () => {
+  // Readings start at 12:05pm, so index 167 is 2:00am: a low every night 2-3am.
+  const data = withGlucose(empty(), 7, (i) => ((i % 288) >= 167 && (i % 288) < 179 ? 62 : 120));
+  const html = renderInsights(data);
+  expect(html).toContain('id="glucose_episodes"');
+  expect(html).toContain("2:00am");
+  expect(html).toContain("12am–3am"); // the block most lows start in
+  expect(html).not.toContain("couldn't be drawn");
 });

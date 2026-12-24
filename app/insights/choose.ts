@@ -7,6 +7,7 @@ import { DAY_MS, dayMs } from "./stats";
 
 export const CHART_IDS = [
   "glucose_day",
+  "glucose_episodes",
   "glucose_profile",
   "glucose_weeks",
   "lab_trends",
@@ -32,11 +33,12 @@ export interface LockedChart {
 
 export const CHART_TITLES: Record<ChartId, string> = {
   glucose_day: "Your glucose, last 24 hours",
+  glucose_episodes: "When you went out of range",
   glucose_profile: "Your typical day of glucose",
-  glucose_weeks: "Time in range, week by week",
+  glucose_weeks: "Time low and high, week by week",
   lab_trends: "Your lab results over time",
   sleep_trend: "How much you sleep",
-  heart_trend: "Resting heart rate and HRV",
+  heart_trend: "Resting heart rate and HRV, against your usual",
   streak_calendar: "Your streaks",
   device_compare: "Oura and Whoop, side by side"
 };
@@ -104,21 +106,27 @@ export function chooseCharts(data: InsightsData): { shown: ChartPick[]; locked: 
     const stale = staleness(lastDay, data.today);
     const glucoseDays = new Set(g.readings.map((r) => new Date(r.t).toISOString().slice(0, 10))).size;
     if (g.readings.length >= 12) {
-      shown.push({ id: "glucose_day", priority: 100 - stale * 3, reason: `Your latest readings from ${name}, with insulin and carbs you logged.` });
+      shown.push({ id: "glucose_day", priority: 100 - stale * 3, reason: `${name}, with insulin and carbs you logged.` });
+    }
+    if (glucoseDays >= 3) {
+      shown.push({ id: "glucose_episodes", priority: 98 - stale * 3, reason: `Lows and highs over the last ${Math.min(glucoseDays, 14)} days, by time of day.` });
+    } else {
+      lock("glucose_episodes", `Wear your CGM for at least 3 days (you have ${glucoseDays}).`);
     }
     if (glucoseDays >= 5) {
-      shown.push({ id: "glucose_profile", priority: 95 - stale * 3, reason: `${glucoseDays} days of ${name} readings stacked into one day: the pattern doctors look at first.` });
+      shown.push({ id: "glucose_profile", priority: 95 - stale * 3, reason: `${glucoseDays} days stacked into one.` });
     } else {
       lock("glucose_profile", `Wear your CGM for at least 5 days (you have ${glucoseDays}).`);
     }
     const fullWeeks = g.weeks.filter((w) => w.days >= 4).length;
     if (fullWeeks >= 3) {
-      shown.push({ id: "glucose_weeks", priority: 72 - stale, reason: `${fullWeeks} weeks of CGM data, so you can see whether time in range is moving.` });
+      shown.push({ id: "glucose_weeks", priority: 72 - stale, reason: "Lower is better for both lines." });
     } else {
       lock("glucose_weeks", "Needs 3 weeks of CGM data.");
     }
   } else {
     lock("glucose_day", "Connect Dexcom or FreeStyle Libre, or import glucose from Apple Health.");
+    lock("glucose_episodes", "Connect a CGM (Dexcom or FreeStyle Libre).");
     lock("glucose_profile", "Connect a CGM (Dexcom or FreeStyle Libre).");
   }
 
@@ -128,7 +136,7 @@ export function chooseCharts(data: InsightsData): { shown: ChartPick[]; locked: 
     shown.push({
       id: "lab_trends",
       priority: 90,
-      reason: `${tests} test${tests === 1 ? "" : "s"} you've had more than once, from every hospital and lab report together.`
+      reason: `${tests} repeated test${tests === 1 ? "" : "s"}, all sources.`
     });
   } else {
     lock("lab_trends", "Connect a hospital or upload lab report PDFs. A test needs at least two results to show a trend.");
@@ -141,7 +149,7 @@ export function chooseCharts(data: InsightsData): { shown: ChartPick[]; locked: 
     shown.push({
       id: "sleep_trend",
       priority: 80 - staleness(data.sleep[sleepProvider].at(-1)?.day, data.today),
-      reason: `${sleepNights} nights tracked by ${providerName(sleepProvider)} in your latest 90 days.`
+      reason: `${providerName(sleepProvider)}, last 90 days.`
     });
   } else {
     lock("sleep_trend", "Connect Oura or Whoop and wear it to bed for two weeks.");
@@ -149,14 +157,14 @@ export function chooseCharts(data: InsightsData): { shown: ChartPick[]; locked: 
 
   const heartProvider = primaryProvider(data.heart);
   const heartDays = heartProvider ? recentCount(data.heart[heartProvider].map((n) => n.day), 90) : 0;
-  if (heartProvider && heartDays >= 14) {
+  if (heartProvider && heartDays >= 21) {
     shown.push({
       id: "heart_trend",
       priority: 76 - staleness(data.heart[heartProvider].at(-1)?.day, data.today),
-      reason: `Two signs of how well your body is recovering, from ${providerName(heartProvider)}.`
+      reason: `${providerName(heartProvider)}. Each day compared with your own usual, not with other people.`
     });
   } else {
-    lock("heart_trend", "Connect Oura or Whoop.");
+    lock("heart_trend", heartProvider ? `Needs 3 weeks of readings to learn your usual (you have ${heartDays} days).` : "Connect Oura or Whoop.");
   }
 
   // Streaks: steps, else sleep, else glucose days.
@@ -164,7 +172,7 @@ export function chooseCharts(data: InsightsData): { shown: ChartPick[]; locked: 
     data.steps.length >= 30 ? "steps" : sleepProvider && data.sleep[sleepProvider].length >= 30 ? "sleep" : g && g.days.length >= 30 ? "glucose" : null;
   if (streakSource) {
     const what = { steps: "step counts", sleep: "nights of sleep", glucose: "days of glucose" }[streakSource];
-    shown.push({ id: "streak_calendar", priority: 62, reason: `Every day of your ${what} for the last six months. Keep the run going.` });
+    shown.push({ id: "streak_calendar", priority: 62, reason: `Your ${what}, last 6 months.` });
   } else {
     lock("streak_calendar", "Needs 30 days of steps, sleep or glucose.");
   }
@@ -172,7 +180,7 @@ export function chooseCharts(data: InsightsData): { shown: ChartPick[]; locked: 
   // Two wearables on the same nights.
   const sleepProviders = Object.keys(data.sleep).filter((p) => data.sleep[p].length > 0);
   if (sleepProviders.length >= 2 && overlapDays(data.sleep[sleepProviders[0]], data.sleep[sleepProviders[1]]) >= 14) {
-    shown.push({ id: "device_compare", priority: 50, reason: "You wore both on the same nights, so you can see how much they agree." });
+    shown.push({ id: "device_compare", priority: 50, reason: "Same nights, both trackers." });
   } else if (sleepProviders.length === 1) {
     lock("device_compare", `Wear a second tracker alongside ${providerName(sleepProviders[0])} for two weeks.`);
   }

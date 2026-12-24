@@ -4,8 +4,8 @@ import { escapeHtml, icon, layout } from "../pages";
 import { CHART_TITLES, chooseCharts, overlapDays, primaryProvider, providerName, type ChartId } from "./choose";
 import { loadInsightsData, type InsightsData } from "./data";
 import { computeMilestones } from "./milestones";
-import { DAY_MS, GLUCOSE_RANGES, dailyProfile, dayMs, gmi, mean, rollingMean, streaks, timeInRanges, type Point } from "./stats";
-import { barChart, calendar, hourLabel, legend, lineChart, monthTicks, niceRange, shortDate, stackedBar } from "./svg";
+import { DAY_MS, baselineDeviations, dailyProfile, dayMs, dayStr, glucoseEpisodes, gmi, mean, rollingMean, streaks, timeInRanges, type GlucoseEpisode, type Point } from "./stats";
+import { TIP_SCRIPT, calendar, episodeMap, hourLabel, legend, lineChart, monthTicks, niceRange, niceTicks, shortDate } from "./svg";
 
 // "My charts": the charts that fit the person's data, chosen in choose.ts,
 // with their milestones on top and the charts they could unlock below.
@@ -76,6 +76,25 @@ const STYLE = `<style>
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
   @media (max-width: 720px) { .two { grid-template-columns: 1fr; } }
   .two h4 { font-size: 13px; margin: 0 0 2px; }
+  .chart .track { stroke: var(--line); stroke-width: 6; stroke-linecap: round; }
+  .chart .track.none { stroke-width: 1; stroke-dasharray: 2 4; }
+  .episodes { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 12px; font-variant-numeric: tabular-nums; }
+  .episodes th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); }
+  .episodes td { padding: 5px 8px 5px 0; border-bottom: 1px solid var(--line); }
+  .episodes .sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+  .chart .hov { fill: transparent; }
+  .chart rect[data-tip]:not(.hov):hover, .chart circle[data-tip]:hover { stroke: var(--ink); stroke-width: 1.5; }
+  .chart .ring { fill: var(--card); stroke: var(--ink); stroke-width: 2; pointer-events: none; }
+  .tip { position: fixed; z-index: 50; pointer-events: none; opacity: 0; transition: opacity .08s; background: var(--ink); color: var(--card);
+    border-radius: 8px; padding: 6px 9px; font-size: 12px; line-height: 1.35; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+  .tip.on { opacity: 1; }
+  .tip b { display: block; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tip span { opacity: .75; }
+  .calkey { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); margin-top: 10px; }
+  .calkey span { display: inline-flex; align-items: center; gap: 5px; }
+  .calkey svg { width: 12px; height: 12px; display: inline-block; }
+  .two .stats { margin: 4px 0 6px; }
+  .two .stat .v { font-size: 22px; }
 </style>`;
 
 const pct = (v: number) => (v > 0 && v < 0.005 ? "<1%" : `${Math.round(v * 100)}%`);
@@ -103,11 +122,13 @@ function windowed<T extends { day: string }>(rows: T[], days: number): T[] {
 
 // ---------------------------------------------------------------- glucose
 
+const mgdl = (v: number) => `${fmt0(v)} mg/dL`;
+const when = (t: number) => `${shortDate(isoDay(t))}, ${clock(t)}`;
+
 function glucoseDay(data: InsightsData): string {
   const g = data.glucose!;
   const start = g.lastT - DAY_MS;
   const readings = g.readings.filter((r) => r.t > start);
-  const points: Point[] = readings.map((r) => [r.t, r.v]);
   const values = readings.map((r) => r.v);
   const latest = readings.at(-1)!;
   const ticks = [];
@@ -117,41 +138,38 @@ function glucoseDay(data: InsightsData): string {
   const events = g.events.filter((ev) => ev.t > start && ev.kind !== "blood_glucose");
   const fingersticks = g.events.filter((ev) => ev.t > start && ev.kind === "blood_glucose");
   const tir = timeInRanges(values);
-  const y = { min: 40, max: Math.max(265, Math.max(...values) + 15), ticks: [70, 180, 250] };
   const chart = lineChart({
     label: "Glucose over the last 24 hours",
     height: 240,
     x: { min: start, max: g.lastT, ticks },
-    y,
+    y: { min: 40, max: Math.max(265, Math.max(...values) + 15), ticks: [70, 180, 250] },
     bands: [{ from: 70, to: 180, color: C.band }],
     series: [
-      { label: "Glucose", color: C.brand, points, gap: 20 * 60_000, width: 2.2 },
+      { label: "Glucose", color: C.brand, points: readings.map((r) => [r.t, r.v] as Point), gap: 20 * 60_000, width: 2.2 },
       {
         label: "Fingerstick",
         color: C.fingerstick,
         style: "dots",
         width: 4,
-        points: fingersticks.map((f) => [f.t, f.value]),
-        titles: fingersticks.map((f) => `Fingerstick ${fmt0(f.value)} mg/dL at ${clock(f.t)}`)
+        points: fingersticks.map((f) => [f.t, f.value] as Point),
+        tips: fingersticks.map((f) => ({ v: `Fingerstick ${mgdl(f.value)}`, d: when(f.t) }))
       }
     ],
+    hover: readings.map((r) => ({ x: r.t, ys: [r.v], tip: { v: mgdl(r.v), d: when(r.t) } })),
     markers: events.map((ev) => ({
       x: ev.t,
       color: ev.kind === "insulin_dose" ? C.insulin : C.carbs,
-      title: `${ev.kind === "insulin_dose" ? "Insulin" : "Carbs"} at ${clock(ev.t)}: ${fmt1(ev.value)} ${ev.unit}${ev.context ? ` (${ev.context})` : ""}`
+      tip: { v: `${ev.kind === "insulin_dose" ? "Insulin" : "Carbs"} ${fmt1(ev.value)} ${ev.unit}`, d: when(ev.t) }
     }))
   });
-  const legendItems: Parameters<typeof legend>[0] = [
-    { label: "Glucose", color: C.brand },
-    { label: "Target range 70–180", color: C.band, kind: "box" }
-  ];
+  const legendItems: Parameters<typeof legend>[0] = [{ label: "Target 70–180", color: C.band, kind: "box" }];
   if (events.some((ev) => ev.kind === "insulin_dose")) legendItems.push({ label: "Insulin", color: C.insulin, kind: "box" });
   if (events.some((ev) => ev.kind === "carbs_intake")) legendItems.push({ label: "Carbs", color: C.carbs, kind: "box" });
   if (fingersticks.length) legendItems.push({ label: "Fingerstick", color: C.fingerstick, kind: "dot" });
   return `<div class="stats">
-      ${stat(`${fmt0(latest.v)} <small>mg/dL</small>`, `latest, ${shortDate(isoDay(latest.t))} at ${clock(latest.t)}`)}
-      ${stat(`${Math.round(tir.inRange * 100)}%`, "in range, last 24 h")}
-      ${stat(fmt0(mean(values)!), "average mg/dL")}
+      ${stat(`${fmt0(latest.v)} <small>mg/dL</small>`, `latest, ${clock(latest.t)}`)}
+      ${stat(pct(tir.low + tir.veryLow), "below 70")}
+      ${stat(pct(tir.high + tir.veryHigh), "above 180")}
     </div>${chart}${legend(legendItems)}`;
 }
 
@@ -162,10 +180,13 @@ function glucoseProfile(data: InsightsData): string {
   const sd = Math.sqrt(mean(values.map((v) => (v - avg) ** 2))!);
   const tir = timeInRanges(values);
   const profile = dailyProfile(g.readings);
-  const days = new Set(g.readings.map((r) => isoDay(r.t))).size;
   const first = isoDay(g.readings[0].t);
-  const last = isoDay(g.lastT);
   const at = (k: "p5" | "p25" | "p50" | "p75" | "p95") => profile.map((p) => [p.hour, p[k]] as Point);
+  const hm = (hour: number) => {
+    const h = Math.floor(hour);
+    const m = Math.round((hour - h) * 60);
+    return `${h % 12 || 12}:${String(m).padStart(2, "0")}${h < 12 || h === 24 ? "am" : "pm"}`;
+  };
   const chart = lineChart({
     label: "Typical day of glucose: median and spread by time of day",
     height: 240,
@@ -176,52 +197,130 @@ function glucoseProfile(data: InsightsData): string {
       { lower: at("p5"), upper: at("p95"), color: C.brand, opacity: 0.12 },
       { lower: at("p25"), upper: at("p75"), color: C.brand, opacity: 0.28 }
     ],
-    series: [{ label: "Median", color: C.brand, points: at("p50"), width: 2.4 }]
+    series: [{ label: "Median", color: C.brand, points: at("p50"), width: 2.4 }],
+    hover: profile.map((p) => ({ x: p.hour, ys: [p.p50], tip: { v: `Usually ${fmt0(p.p50)} mg/dL`, d: `around ${hm(p.hour)} · range ${fmt0(p.p5)}–${fmt0(p.p95)}` } }))
   });
-  const colors: Record<string, string> = { veryLow: C.veryLow, low: C.low, inRange: C.inRange, high: C.high, veryHigh: C.veryHigh };
-  const bar = stackedBar(
-    GLUCOSE_RANGES.map((r) => ({ label: r.label, value: tir[r.key], color: colors[r.key], title: `${r.label} (${r.detail}): ${Math.round(tir[r.key] * 100)}%` }))
-  );
-  const tirLegend = `<div class="tir-legend">${GLUCOSE_RANGES.map(
-    (r) => `<span><span class="sw box" style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${colors[r.key]};margin-right:6px"></span>${r.label} <b>${pct(tir[r.key])}</b></span>`
-  ).join("")}</div>`;
   return `<div class="stats">
-      ${stat(`${Math.round(tir.inRange * 100)}%`, "time in range (goal: over 70%)")}
-      ${stat(fmt0(avg), "average mg/dL")}
-      ${stat(`${fmt1(gmi(avg))}%`, "estimated A1c (GMI)")}
-      ${stat(`${Math.round((100 * sd) / avg)}%`, "variability (goal: under 36%)")}
-    </div>
-    ${bar}${tirLegend}
-    <div style="margin-top:14px">${chart}</div>
+      ${stat(pct(tir.low + tir.veryLow), "below 70 · goal <4%")}
+      ${stat(pct(tir.high + tir.veryHigh), "above 180 · goal <25%")}
+      ${stat(`${fmt1(gmi(avg))}%`, "estimated A1c")}
+      ${stat(`${Math.round((100 * sd) / avg)}%`, "variability · goal <36%")}
+    </div>${chart}
     ${legend([
       { label: "Median", color: C.brand },
-      { label: "Middle half of readings", color: "color-mix(in srgb, var(--brand) 35%, transparent)", kind: "box" },
-      { label: "Most readings (5th–95th percentile)", color: "color-mix(in srgb, var(--brand) 15%, transparent)", kind: "box" }
+      { label: "Middle 50%", color: "color-mix(in srgb, var(--brand) 35%, transparent)", kind: "box" },
+      { label: "Middle 90%", color: "color-mix(in srgb, var(--brand) 15%, transparent)", kind: "box" }
     ])}
-    <p class="caption">${days} days, ${shortDate(first)} to ${shortDate(last)}, ${providerName(g.provider)}. GMI is an estimate from CGM readings, not a lab A1c.</p>`;
+    <p class="caption">${shortDate(first)} – ${shortDate(isoDay(g.lastT))}. Estimated A1c is from CGM, not a lab test.</p>`;
 }
 
 function glucoseWeeks(data: InsightsData): string {
   const g = data.glucose!;
   const weeks = g.weeks.filter((w) => w.days >= 4);
-  return (
-    barChart({
-      label: "Time in range per week",
-      max: 100,
-      goal: { value: 70, label: "70% goal" },
-      format: (v) => `${v}%`,
-      bars: weeks.map((w) => {
-        const pct = (100 * w.inRange) / w.n;
+  const xs = weeks.map((w) => dayMs(w.week));
+  const low = weeks.map((w, i) => [xs[i], (100 * w.low) / w.n] as Point);
+  const high = weeks.map((w, i) => [xs[i], (100 * w.high) / w.n] as Point);
+  const top = Math.max(30, ...high.map((p) => p[1]), ...low.map((p) => p[1])) * 1.08;
+  const step = Math.ceil(weeks.length / 8);
+  const chart = lineChart({
+    label: "Share of time below 70 and above 180, per week",
+    height: 220,
+    x: {
+      min: xs[0] - 3 * DAY_MS,
+      max: xs.at(-1)! + 3 * DAY_MS,
+      ticks: weeks.filter((_, i) => i % step === 0).map((w) => {
         const d = new Date(`${w.week}T00:00:00Z`);
-        return {
-          label: `${d.getUTCDate()}/${d.getUTCMonth() + 1}`,
-          value: pct,
-          color: pct >= 70 ? C.inRange : C.high,
-          title: `Week of ${shortDate(w.week)}: ${Math.round(pct)}% in range (${w.days} days)`
-        };
+        return { v: dayMs(w.week), label: `${d.getUTCDate()}/${d.getUTCMonth() + 1}` };
       })
-    }) + `<p class="caption">Each bar is one week, starting Monday. Weeks with fewer than 4 days of readings are left out.</p>`
-  );
+    },
+    y: { min: 0, max: top, ticks: niceTicks(0, top, 4).filter((t) => t <= top), format: (v) => `${v}%` },
+    refLines: [
+      { y: 4, label: "4%" },
+      { y: 25, label: "25%" }
+    ],
+    series: [
+      { label: "Above 180", color: C.veryHigh, points: high, width: 2.4, gap: 8 * DAY_MS },
+      { label: "Below 70", color: C.low, points: low, width: 2.4, gap: 8 * DAY_MS },
+      { label: "Above 180", color: C.veryHigh, style: "dots", width: 3, points: high },
+      { label: "Below 70", color: C.low, style: "dots", width: 3, points: low }
+    ],
+    hover: weeks.map((w, i) => ({
+      x: xs[i],
+      ys: [low[i][1], high[i][1]],
+      tip: { v: `Below 70: ${fmt1(low[i][1])}% · Above 180: ${fmt1(high[i][1])}%`, d: `Week of ${shortDate(w.week)}` }
+    }))
+  });
+  const last = weeks.at(-1)!;
+  return `<div class="stats">
+      ${stat(pct(last.low / last.n), "below 70, this week")}
+      ${stat(pct(last.high / last.n), "above 180, this week")}
+    </div>${chart}${legend([
+      { label: "Above 180 · goal <25%", color: C.veryHigh },
+      { label: "Below 70 · goal <4%", color: C.low }
+    ])}`;
+}
+
+function glucoseEpisodesChart(data: InsightsData): string {
+  const g = data.glucose!;
+  const episodes = glucoseEpisodes(g.readings);
+  const covered = new Set(g.readings.map((r) => isoDay(r.t)));
+  const lastDay = isoDay(g.lastT);
+  const firstDay = [...covered].sort()[0];
+  const nDays = Math.min(14, Math.round((dayMs(lastDay) - dayMs(firstDay)) / DAY_MS) + 1);
+  const days = Array.from({ length: nDays }, (_, i) => dayStr(dayMs(lastDay) - (nDays - 1 - i) * DAY_MS));
+  const lows = episodes.filter((ep) => ep.kind === "low");
+  const highs = episodes.filter((ep) => ep.kind === "high");
+  const color = (ep: GlucoseEpisode) => (ep.kind === "low" ? (ep.severe ? C.veryLow : C.low) : ep.severe ? C.veryHigh : C.high);
+  const dur = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`);
+  const map = episodeMap({
+    label: "Spells of low and high glucose by day and time of day",
+    days,
+    covered,
+    width: 1100,
+    spans: episodes.map((ep) => ({
+      start: ep.start,
+      end: ep.end,
+      color: color(ep),
+      tip: { v: `${ep.kind === "low" ? "Low, down to" : "High, up to"} ${mgdl(ep.extreme)}`, d: `${shortDate(isoDay(ep.start))}, ${clock(ep.start)}–${clock(ep.end)} · ${dur(ep.minutes)}` }
+    }))
+  });
+
+  // The 3-hour block most lows (else highs) start in, if one stands out.
+  const commonBlock = (list: GlucoseEpisode[]) => {
+    if (list.length < 3) return null;
+    const counts = new Map<number, number>();
+    for (const ep of list) {
+      const b = Math.floor(new Date(ep.start).getUTCHours() / 3);
+      counts.set(b, (counts.get(b) ?? 0) + 1);
+    }
+    const [block, n] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+    return n >= 2 && n / list.length >= 0.4 ? `${hourLabel(block * 3)}–${hourLabel(block * 3 + 3)}` : null;
+  };
+  const lowBlock = commonBlock(lows);
+  const highBlock = commonBlock(highs);
+  const total = (list: GlucoseEpisode[]) => list.reduce((a, ep) => a + ep.minutes, 0);
+
+  const recent = [...episodes].sort((a, b) => b.start - a.start).slice(0, 5);
+  const table = recent.length
+    ? `<table class="episodes"><thead><tr><th></th><th>When</th><th>Lasted</th><th>Lowest / highest</th></tr></thead><tbody>${recent
+        .map(
+          (ep) =>
+            `<tr><td><span class="sw" style="background:${color(ep)}"></span>${ep.kind === "low" ? "Low" : "High"}</td><td>${when(ep.start)}</td><td>${dur(ep.minutes)}</td><td>${mgdl(ep.extreme)}</td></tr>`
+        )
+        .join("")}</tbody></table>`
+    : `<p class="meta" style="margin-top:12px">No spells out of range in these ${nDays} days.</p>`;
+
+  return `<div class="stats">
+      ${stat(String(lows.length), lows.length ? `lows · ${dur(total(lows))}` : "lows")}
+      ${stat(String(highs.length), highs.length ? `highs · ${dur(total(highs))}` : "highs")}
+      ${lowBlock ? stat(lowBlock, "most lows start") : highBlock ? stat(highBlock, "most highs start") : ""}
+    </div>${map}${legend([
+      { label: "Low", color: C.low, kind: "box" },
+      { label: "Below 54", color: C.veryLow, kind: "box" },
+      { label: "High", color: C.high, kind: "box" },
+      { label: "Above 250", color: C.veryHigh, kind: "box" }
+    ])}${table}
+    <p class="caption">A spell is 15+ minutes outside 70–180 mg/dL.</p>`;
 }
 
 // ---------------------------------------------------------------- labs
@@ -243,6 +342,7 @@ function labTrends(data: InsightsData): string {
       [refLow, refHigh].filter((v): v is number => v !== null)
     );
     const outside = (v: number) => (refLow !== null && v < refLow) || (refHigh !== null && v > refHigh);
+    const unit = lab.unit ? ` ${lab.unit}` : "";
     const chart = lineChart({
       label: `${lab.name} over time`,
       height: 150,
@@ -251,95 +351,110 @@ function labTrends(data: InsightsData): string {
       bands: refLow !== null || refHigh !== null ? [{ from: refLow ?? y.min, to: refHigh ?? y.max, color: C.band }] : [],
       series: [
         { label: lab.name, color: C.muted, points: pts.map((p, i) => [xs[i], p.value]), width: 1.4 },
-        {
-          label: lab.name,
-          color: C.brand,
-          style: "dots",
-          width: 3.4,
-          points: pts.map((p, i) => [xs[i], p.value]),
-          titles: pts.map((p) => `${shortDate(p.date)}: ${p.value}${lab.unit ? " " + lab.unit : ""}${outside(p.value) ? " (outside the reference range)" : ""}`)
-        }
-      ]
+        { label: lab.name, color: C.brand, style: "dots", width: 3.4, points: pts.map((p, i) => [xs[i], p.value]) }
+      ],
+      hover: pts.map((p, i) => ({ x: xs[i], ys: [p.value], tip: { v: `${p.value}${unit}${outside(p.value) ? " · outside normal" : ""}`, d: shortDate(p.date) } }))
     });
     const range = refLow !== null && refHigh !== null ? `normal ${refLow}–${refHigh}` : refHigh !== null ? `normal under ${refHigh}` : refLow !== null ? `normal over ${refLow}` : "";
     return `<div><h4>${e(lab.name)}</h4>
-      <p class="meta">Latest ${e(String(latest.value))}${lab.unit ? " " + e(lab.unit) : ""} · ${shortDate(latest.date)}${range ? ` · ${e(range)}` : ""}</p>${chart}</div>`;
+      <p class="meta">${e(String(latest.value))}${e(unit)}${range ? ` · ${e(range)}` : ""}</p>${chart}</div>`;
   });
   return `<div class="labs">${cells.join("")}</div>
-    <p class="caption">Shaded: the reference range the lab reported. ${data.labs.length > labs.length ? `Showing ${labs.length} of ${data.labs.length} tests; all are on <a href="/labs">Lab results</a>.` : ""}</p>`;
+    <p class="caption">Shaded: normal range. ${data.labs.length > labs.length ? `<a href="/labs">All ${data.labs.length} tests</a>` : ""}</p>`;
 }
 
 // ---------------------------------------------------------------- sleep and heart
-
-function dailyChart(opts: {
-  label: string;
-  rows: { day: string; value: number }[];
-  color: string;
-  unit: string;
-  format?: (v: number) => string;
-  ref?: { y: number; label: string };
-  height?: number;
-  width?: number;
-}): string {
-  const pts: Point[] = opts.rows.map((r) => [dayMs(r.day), r.value]);
-  const fmt = opts.format ?? fmt0;
-  const y = niceRange(
-    pts.map((p) => p[1]),
-    opts.ref ? [opts.ref.y] : []
-  );
-  return lineChart({
-    label: opts.label,
-    height: opts.height ?? 200,
-    width: opts.width,
-    x: { min: pts[0][0] - DAY_MS, max: pts.at(-1)![0] + DAY_MS, ticks: monthTicks(pts[0][0], pts.at(-1)![0]) },
-    y: { ...y, format: fmt },
-    refLines: opts.ref ? [opts.ref] : [],
-    series: [
-      {
-        label: "Each day",
-        color: `color-mix(in srgb, ${opts.color} 40%, transparent)`,
-        style: "dots",
-        width: 2.2,
-        points: pts,
-        titles: opts.rows.map((r) => `${shortDate(r.day)}: ${fmt(r.value)} ${opts.unit}`)
-      },
-      { label: "7-day average", color: opts.color, points: rollingMean(pts, 7), gap: 4 * DAY_MS, width: 2.4 }
-    ]
-  });
-}
 
 function sleepTrend(data: InsightsData): string {
   const p = primaryProvider(data.sleep)!;
   const nights = windowed(data.sleep[p], 90);
   const hours = nights.map((n) => n.hours);
-  const goodNights = hours.filter((h) => h >= 7).length;
+  const color = PROVIDER_COLOR[p] ?? C.brand;
+  const pts: Point[] = nights.map((n) => [dayMs(n.day), n.hours]);
+  const avg = new Map(rollingMean(pts, 7).map(([x, y]) => [x, y]));
+  const y = niceRange(hours, [7]);
+  const chart = lineChart({
+    label: "Hours of sleep per night",
+    height: 200,
+    x: { min: pts[0][0] - DAY_MS, max: pts.at(-1)![0] + DAY_MS, ticks: monthTicks(pts[0][0], pts.at(-1)![0]) },
+    y: { ...y, format: fmt1 },
+    refLines: [{ y: 7, label: "7 h" }],
+    series: [
+      { label: "Each night", color: `color-mix(in srgb, ${color} 40%, transparent)`, style: "dots", width: 2.2, points: pts },
+      { label: "7-night average", color, points: rollingMean(pts, 7), gap: 4 * DAY_MS, width: 2.4 }
+    ],
+    hover: nights.map((n, i) => {
+      const a = avg.get(pts[i][0]);
+      return { x: pts[i][0], ys: [n.hours], tip: { v: `${fmt1(n.hours)} h`, d: `${shortDate(n.day)}${a !== undefined ? ` · week avg ${fmt1(a)} h` : ""}` } };
+    })
+  });
   return `<div class="stats">
-      ${stat(`${fmt1(mean(hours)!)} h`, "average a night")}
-      ${stat(`${goodNights} of ${nights.length}`, "nights with 7+ hours")}
-    </div>
-    ${dailyChart({ label: "Hours of sleep per night", rows: nights.map((n) => ({ day: n.day, value: n.hours })), color: PROVIDER_COLOR[p] ?? C.brand, unit: "h", format: fmt1, ref: { y: 7, label: "7 h" } })}
-    ${legend([
-      { label: "Each night", color: `color-mix(in srgb, ${PROVIDER_COLOR[p] ?? C.brand} 40%, transparent)`, kind: "dot" },
-      { label: "7-night average", color: PROVIDER_COLOR[p] ?? C.brand }
-    ])}
-    <p class="caption">Latest 90 days of ${providerName(p)} data, ${shortDate(nights[0].day)} to ${shortDate(nights.at(-1)!.day)}. Main sleep only; naps are left out.</p>`;
+      ${stat(`${fmt1(mean(hours)!)} h`, "average")}
+      ${stat(`${hours.filter((h) => h >= 7).length}/${nights.length}`, "nights with 7+ h")}
+    </div>${chart}${legend([
+      { label: "Each night", color: `color-mix(in srgb, ${color} 40%, transparent)`, kind: "dot" },
+      { label: "7-night average", color }
+    ])}`;
+}
+
+// A day against the person's own previous four weeks. Doctors read heart
+// rate and HRV this way: the absolute number varies a lot between people,
+// a change from your usual is what carries information.
+
+// How far from the usual counts as unusual, in standard deviations. At 1 a
+// third of ordinary days would be flagged; 1.5 flags about one in eight.
+const SWING = 1.5;
+
+function deviationChart(opts: { title: string; rows: { day: string; value: number }[]; from: number; unit: string; color: string }): string {
+  const devs = baselineDeviations(opts.rows).filter((d) => dayMs(d.day) > opts.from);
+  if (devs.length < 7) return "";
+  const xs = devs.map((d) => dayMs(d.day));
+  const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${fmt0(Math.abs(v))}`;
+  const outside = (d: (typeof devs)[number]) => Math.abs(d.diff) > SWING * d.sd;
+  const extent = Math.max(...devs.map((d) => Math.max(Math.abs(d.diff), SWING * d.sd))) * 1.1;
+  const ticks = niceTicks(-extent, extent, 4);
+  const chart = lineChart({
+    label: `${opts.title}: difference from your usual, per day`,
+    height: 200,
+    width: 520,
+    x: { min: xs[0] - DAY_MS, max: xs.at(-1)! + DAY_MS, ticks: monthTicks(xs[0], xs.at(-1)!) },
+    y: { min: Math.min(-extent, ticks[0]), max: Math.max(extent, ticks.at(-1)!), ticks, format: (v) => (v === 0 ? "usual" : signed(v)) },
+    areas: [{ lower: devs.map((d, i) => [xs[i], -SWING * d.sd] as Point), upper: devs.map((d, i) => [xs[i], SWING * d.sd] as Point), color: opts.color, opacity: 0.14 }],
+    refLines: [{ y: 0, label: "" }],
+    series: [
+      { label: "Difference", color: `color-mix(in srgb, ${opts.color} 45%, transparent)`, points: devs.map((d, i) => [xs[i], d.diff] as Point), width: 1.3, gap: 3 * DAY_MS },
+      { label: "Usual day", color: `color-mix(in srgb, ${opts.color} 55%, transparent)`, style: "dots", width: 2, points: devs.filter((d) => !outside(d)).map((d) => [dayMs(d.day), d.diff] as Point) },
+      { label: "Unusual day", color: "var(--bad)", style: "dots", width: 3.2, points: devs.filter(outside).map((d) => [dayMs(d.day), d.diff] as Point) }
+    ],
+    hover: devs.map((d, i) => ({
+      x: xs[i],
+      ys: [d.diff],
+      tip: { v: `${fmt0(d.value)} ${opts.unit} (${signed(d.diff)})`, d: `${shortDate(d.day)} · usual ${fmt0(d.baseline)}` }
+    }))
+  });
+  const last = devs.at(-1)!;
+  return `<div><h4>${opts.title}</h4>
+    <div class="stats">${stat(`${signed(last.diff)} <small>${opts.unit}</small>`, `latest vs usual (${fmt0(last.baseline)})`)}</div>
+    ${chart}</div>`;
 }
 
 function heartTrend(data: InsightsData): string {
   const p = primaryProvider(data.heart)!;
-  const rows = windowed(data.heart[p], 90);
+  // 90 days shown, plus four weeks before them to set the first baselines.
+  const rows = windowed(data.heart[p], 90 + 28);
   const color = PROVIDER_COLOR[p] ?? C.brand;
+  const from = dayMs(rows.at(-1)!.day) - 90 * DAY_MS;
   const rhr = rows.filter((r) => r.rhr !== null).map((r) => ({ day: r.day, value: r.rhr! }));
   const hrv = rows.filter((r) => r.hrv !== null).map((r) => ({ day: r.day, value: r.hrv! }));
-  const part = (title: string, help: string, list: { day: string; value: number }[], unit: string) =>
-    list.length >= 7
-      ? `<div><h4>${title}</h4><p class="meta">${help}</p>${dailyChart({ label: title, rows: list, color, unit, height: 200, width: 360 })}</div>`
-      : "";
   return `<div class="two">
-      ${part("Resting heart rate", "Lower usually means better rested.", rhr, "bpm")}
-      ${part("Heart rate variability (HRV)", "Higher usually means better recovered.", hrv, "ms")}
+      ${deviationChart({ title: "Resting heart rate", rows: rhr, from, unit: "bpm", color })}
+      ${deviationChart({ title: "HRV", rows: hrv, from, unit: "ms", color })}
     </div>
-    <p class="caption">${providerName(p)}, latest 90 days. ${p === "oura" ? "Oura's resting heart rate is your lowest in sleep; HRV is the sleep average." : "Measured by Whoop during sleep."} Compare with your own past, not with other people.</p>`;
+    ${legend([
+      { label: "Your normal range", color: `color-mix(in srgb, ${color} 25%, transparent)`, kind: "box" },
+      { label: "Unusual day", color: "var(--bad)", kind: "dot" }
+    ])}
+    <p class="caption">Usual = your average over the 4 weeks before each day.</p>`;
 }
 
 // ---------------------------------------------------------------- streaks
@@ -351,25 +466,29 @@ function streakCalendar(data: InsightsData): string {
   let what: string;
   let levels: number[];
   let fmt: (v: number) => string;
+  let short: (v: number) => string;
   if (data.steps.length >= 30) {
     values = new Map(data.steps.map((s) => [s.day, s.steps]));
     goal = 8000;
     levels = [3000, 6000, 8000, 10000];
     what = "days with 8,000+ steps";
     fmt = (v) => `${fmt0(v)} steps`;
+    short = (v) => `${v / 1000}k`;
   } else if (sp && data.sleep[sp].length >= 30) {
     values = new Map(data.sleep[sp].map((n) => [n.day, n.hours]));
     goal = 7;
     levels = [5, 6, 7, 8];
-    what = "nights with 7+ hours of sleep";
+    what = "nights with 7+ h sleep";
     fmt = (v) => `${fmt1(v)} h sleep`;
+    short = (v) => `${v} h`;
   } else {
     const g = data.glucose!;
     values = new Map(g.days.filter((d) => d.n >= 50).map((d) => [d.day, (100 * d.inRange) / d.n]));
     goal = 70;
     levels = [40, 55, 70, 85];
-    what = "days at 70%+ time in range";
+    what = "days 70%+ in range";
     fmt = (v) => `${Math.round(v)}% in range`;
+    short = (v) => `${v}%`;
   }
   const days = [...values.keys()].sort();
   const end = days.at(-1)! > data.today ? days.at(-1)! : data.today;
@@ -386,16 +505,23 @@ function streakCalendar(data: InsightsData): string {
     cell: (day) => {
       const v = values.get(day);
       if (v === undefined) return null;
-      const level = levels.filter((l) => v >= l).length;
-      return { level, title: `${shortDate(day)}: ${fmt(v)}${v >= goal ? " ✓" : ""}` };
+      return { level: levels.filter((l) => v >= l).length, tip: { v: `${fmt(v)}${v >= goal ? " ✓" : ""}`, d: shortDate(day) } };
     }
   });
+  // Key: what each shade means, the goal shades ticked.
+  const keyItems = [
+    { cls: "lvl0", label: `under ${short(levels[0])}` },
+    ...levels.map((l, i) => ({ cls: `lvl${i + 1}`, label: `${short(l)}+${l >= goal ? " ✓" : ""}` })),
+    { cls: "lvl-none", label: "no data" }
+  ];
+  const key = `<div class="calkey">${keyItems
+    .map((k) => `<span><svg width="12" height="12" class="chart"><rect width="12" height="12" rx="2.5" class="${k.cls}"/></svg>${e(k.label)}</span>`)
+    .join("")}</div>`;
   return `<div class="stats">
       ${s.current > 0 ? stat(String(s.current), "current streak") : ""}
-      ${stat(String(s.longest), `longest streak${s.longestEnd ? `, ended ${shortDate(s.longestEnd)}` : ""}`)}
-      ${stat(String(hit), `${what}, last 6 months`)}
-    </div>${svg}
-    <p class="caption">Darker means a better day; the darkest two shades meet the goal. Hover a square for the number.</p>`;
+      ${stat(String(s.longest), "longest streak")}
+      ${stat(String(hit), `${what}, 6 months`)}
+    </div>${svg}${key}`;
 }
 
 // ---------------------------------------------------------------- devices
@@ -419,28 +545,36 @@ function deviceCompare(data: InsightsData): string {
   }));
   const xs = recent.map((n) => dayMs(n.day));
   const y = niceRange(series.flatMap((s) => s.points.map((p) => p[1])));
+  const avgA = new Map(series[0].points);
+  const avgB = new Map(series[1].points);
   const chart = lineChart({
     label: "Hours of sleep: two trackers on the same nights",
     height: 200,
     x: { min: xs[0] - DAY_MS, max: xs.at(-1)! + DAY_MS, ticks: monthTicks(xs[0], xs.at(-1)!) },
     y: { ...y, format: fmt1 },
-    series
+    series,
+    hover: recent.flatMap((n, i) => {
+      const ya = avgA.get(xs[i]);
+      const yb = avgB.get(xs[i]);
+      if (ya === undefined || yb === undefined) return [];
+      return [{ x: xs[i], ys: [ya, yb], tip: { v: `${providerName(a)} ${fmt1(n.hours)} h · ${providerName(b)} ${fmt1(bDays.get(n.day)!)} h`, d: shortDate(n.day) } }];
+    })
   });
   const more = avgDiff >= 0 ? providerName(a) : providerName(b);
   return `<div class="stats">
       ${stat(String(overlapDays(data.sleep[a], data.sleep[b])), "nights tracked by both")}
-      ${stat(`${Math.round(Math.abs(avgDiff) * 60)} min`, `more sleep counted by ${more}, on average`)}
-    </div>${chart}${legend(series.map((s) => ({ label: `${s.label} (7-night average)`, color: s.color })))}
-    <p class="caption">Trackers estimate sleep differently, so some gap is normal. What matters is that both move the same way.</p>`;
+      ${stat(`${Math.round(Math.abs(avgDiff) * 60)} min`, `more sleep counted by ${more}`)}
+    </div>${chart}${legend(series.map((s) => ({ label: `${s.label}, 7-night avg`, color: s.color })))}`;
 }
 
 // ---------------------------------------------------------------- page
 
 // Charts that need the full width.
-const WIDE = new Set<ChartId>(["lab_trends"]);
+const WIDE = new Set<ChartId>(["lab_trends", "glucose_episodes", "heart_trend"]);
 
 const RENDER: Record<ChartId, (d: InsightsData) => string> = {
   glucose_day: glucoseDay,
+  glucose_episodes: glucoseEpisodesChart,
   glucose_profile: glucoseProfile,
   glucose_weeks: glucoseWeeks,
   lab_trends: labTrends,
@@ -478,7 +612,7 @@ export function renderInsights(data: InsightsData): string {
       `${STYLE}<div class="page-head"><div><span class="eyebrow">Charts are picked from the data you have</span><h1>Charts appear once your data does</h1>
       <p class="lede">Connect a wearable, a glucose sensor or a hospital, and the charts that fit your data show up here.</p></div>
       <a class="action" href="/">Back to Today<span class="go">→</span></a></div>${lockedHtml}`,
-      "",
+      TIP_SCRIPT,
       "/insights"
     );
   }
@@ -494,7 +628,7 @@ export function renderInsights(data: InsightsData): string {
       ${rest.length ? `<div class="chips">${rest.map((w) => `<span class="milestone" title="${e(w.detail)}"><span class="tick">✓</span>${e(w.title)}</span>`).join("")}</div>` : ""}
     </div>
     <div class="charts">${cards.join("")}</div>${lockedHtml}`,
-    "",
+    TIP_SCRIPT,
     "/insights"
   );
 }
