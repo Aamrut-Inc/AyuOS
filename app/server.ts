@@ -59,6 +59,7 @@ import { ensurePrivateDataDir, fileVaultOn } from "../shared/data-protection";
 import { agentAfterEhrImport, agentAfterWearableSync, agentNightlyJob } from "./agent-hooks";
 import { handleAgentRequest } from "./agent-routes";
 import { handleQueryRequest } from "./query-page";
+import { handlePacketRequest } from "./packet/page";
 import { warmSandbox } from "../agent/sandbox/index";
 
 const PORT = Number(process.env.AYUOS_PORT ?? 3000);
@@ -314,6 +315,11 @@ async function route(req: Request): Promise<Response> {
 
     if (url.pathname === "/query" || url.pathname.startsWith("/api/query/")) {
       const response = await handleQueryRequest(req, url);
+      if (response) return response;
+    }
+
+    if (url.pathname === "/packet" || url.pathname.startsWith("/packet/")) {
+      const response = await handlePacketRequest(req, url);
       if (response) return response;
     }
 

@@ -376,6 +376,7 @@ const NAV: Array<[string, string, string[]]> = [
   ["/insights", "Charts", ["/insights"]],
   ["/query", "Ask", ["/query", "/agent"]],
   ["/medicines", "Medicines", ["/medicines"]],
+  ["/packet", "Doctor packet", ["/packet"]],
   ["/labs", "Labs", ["/labs"]],
   ["/sources", "Sources", ["/sources", "/hospitals", "/data/ehr", "/data/wearables", "/setup/wearables"]]
 ];
