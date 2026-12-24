@@ -128,6 +128,17 @@ describe("time zone arithmetic", () => {
     expect(intervals.at(-1)).toMatchObject({ offsetMinutes: 330, ianaTz: "Asia/Kolkata", validTo: null });
   });
 
+  test("a recent wearable offset stays in force even when the Mac is elsewhere", () => {
+    // Wearer in Pacific time, Mac in India, last sleep ended 10 hours ago.
+    const intervals = buildOffsetIntervals(
+      [{ at: new Date("2026-12-12T13:30:00Z"), offsetMinutes: -480 }, { at: new Date("2026-12-13T13:30:00Z"), offsetMinutes: -480 }],
+      "Asia/Kolkata",
+      new Date("2026-12-13T23:30:00Z")
+    );
+    expect(intervals).toHaveLength(1);
+    expect(intervals[0]).toMatchObject({ offsetMinutes: -480, validTo: null, source: "wearable_records" });
+  });
+
   test("relative phrases resolve per zone, across the date line", () => {
     const now = new Date("2026-11-01T09:00:00Z");
     const tonga = resolveTimePhrases("how did I sleep last week and today?", "Pacific/Tongatapu", now);

@@ -74,11 +74,14 @@ export interface OffsetInterval {
 }
 
 const FLIP_FLOP_MIN_SPAN_MS = 12 * 60 * 60 * 1000;
+// Same 48 hours as zoneDisagreement(): until then the latest wearable offset
+// is still taken as where the wearer is.
+const OBSERVATION_FRESH_MS = 48 * 60 * 60 * 1000;
 
 // Section 5.2: sort, merge consecutive same-offset observations into runs,
 // ignore flip-flops (a run needs 2 observations or 12 hours), carry offsets
 // across gaps, use the earliest offset before the first observation and the
-// current zone after the last one, and tag intervals that match the current
+// current zone after the last one once it is over 48 hours old, and tag intervals that match the current
 // IANA zone so its daylight-saving rules apply inside them.
 export function buildOffsetIntervals(observations: OffsetObservation[], currentZone: string, now = new Date()): OffsetInterval[] {
   const sorted = [...observations].sort((a, b) => a.at.getTime() - b.at.getTime());
@@ -130,10 +133,15 @@ export function buildOffsetIntervals(observations: OffsetObservation[], currentZ
     observations: run.count
   }));
 
-  // After the last observation, the Mac's current zone applies.
+  // After the last observation, the Mac's current zone applies, but only once
+  // the wearer's own offset has gone stale. Observations are sparse (a sleep
+  // or a workout, about twice a day), and the Mac may be in another zone than
+  // the wearer (e.g. following someone's Libre abroad); switching right after
+  // the last one would shift every reading since the wearer woke up.
   const last = intervals.at(-1)!;
   const lastObservation = accepted.at(-1)!.last;
-  if (last.ianaTz !== currentZone) {
+  const recent = now.getTime() - lastObservation.getTime() <= OBSERVATION_FRESH_MS;
+  if (last.ianaTz !== currentZone && !recent) {
     last.validTo = new Date(lastObservation.getTime() + 1);
     intervals.push({
       validFrom: last.validTo,
